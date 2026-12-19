@@ -292,7 +292,9 @@ const axisTitle = (text) => ({ text, font: { size: 11, color: css("--ink-2") } }
 // ================================================================ 狀態
 let SNAP = null, UNI = new Map();
 const seriesCache = new Map();
-const state = { cat: "tw_stock", rank: "market_cap", symbol: null };
+const state = { cat: "tw_stock", rank: "market_cap", symbol: null, kRange: "1y", kData: null };
+// K 線時間尺度：自最新一根日 K 往回推的月數（資料檔約含 5 年日 K）
+const K_RANGES = { "1m": ["月", "近一個月", 1], "1q": ["季", "近一季", 3], "1y": ["年", "近一年", 12], "5y": ["五年", "近五年", 60] };
 
 async function loadSeries(symbol) {
   if (seriesCache.has(symbol)) return seriesCache.get(symbol);
@@ -380,11 +382,21 @@ $("search").addEventListener("submit", (e) => {
 });
 
 // ================================================================ 個股走勢
-function missingDays(dates) {
+// 平日沒有交易的日子（國定假日等）；週末另以 bounds 排除，五年區間也只需少量 values
+function missingWeekdays(dates) {
   const have = new Set(dates), out = [];
   const d = new Date(dates[0] + "T00:00:00Z"), end = new Date(dates[dates.length - 1] + "T00:00:00Z");
-  for (; d <= end; d.setUTCDate(d.getUTCDate() + 1)) { const s = d.toISOString().slice(0, 10); if (!have.has(s)) out.push(s); }
+  for (; d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    const wd = d.getUTCDay(), s = d.toISOString().slice(0, 10);
+    if (wd !== 0 && wd !== 6 && !have.has(s)) out.push(s);
+  }
   return out;
+}
+// 自 iso 日期往回推 months 個月（月底對齊，例如 3/31 往回一個月 → 2/28）
+function monthsBefore(iso, months) {
+  const y = +iso.slice(0, 4), m = +iso.slice(5, 7) - 1 - months, day = +iso.slice(8, 10);
+  const first = new Date(Date.UTC(y, m, 1)), dim = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(day, dim))).toISOString().slice(0, 10);
 }
 
 async function selectStock(symbol, scroll) {
@@ -405,10 +417,14 @@ async function selectStock(symbol, scroll) {
       <p class="text-2xl font-semibold">${fmt(L.close)} <span class="text-sm ink-2">${esc(d.currency || "")}</span></p>
       <p>${signed(L.change, L.change_pct, true)}</p>
       <p class="text-xs ink-2">最新日 K ${esc(L.date)}｜量 ${big(L.volume)} 股</p></div>
-      <div><h3 class="text-sm font-medium mb-1">近一年日 K 線＋均線（原始價格，未還原除權息）</h3>
+      <div><div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <h3 class="text-sm font-medium">日 K 線＋均線 <span class="ink-2 font-normal">（<span id="kline-title"></span>｜原始價格，未還原除權息）</span></h3>
+        <div id="krange" class="flex gap-1" role="group" aria-label="K 線時間尺度">${Object.entries(K_RANGES).map(([k, v]) =>
+          `<button type="button" class="chip" data-range="${k}" aria-pressed="${state.kRange === k}">${v[0]}</button>`).join("")}</div></div>
       <div id="kline" style="height: 460px"></div>
+      <p id="kline-note" class="text-xs" style="color: var(--critical)" hidden></p>
       <p class="text-xs ink-2">${esc(s.meta.ma_note)}</p>
-      ${srcLine(s, `｜K 線區間 ${esc(d.kline.d[0])} ~ ${esc(d.kline.d[d.kline.d.length - 1])}`)}
+      ${srcLine(s, `｜K 線區間 <span id="kline-span"></span>`)}
       <details class="text-sm mt-2"><summary class="cursor-pointer ink-2">資料表（近 20 個交易日）</summary><div id="kline-table" class="overflow-x-auto"></div></details></div>`;
   } else {
     html += errorBox(`${symbol} 歷史股價`, s);
@@ -420,21 +436,43 @@ async function selectStock(symbol, scroll) {
     : `<p class="text-sm ink-2">⚠ ${esc(n.error)}</p>${srcLine(n)}`;
   html += `</div>`;
   panel.innerHTML = html;
-  if (s.status === "ok") drawKline(s.data);
+  if (s.status === "ok") {
+    state.kData = s.data;
+    $("krange").querySelectorAll("button").forEach((b) => b.onclick = () => {
+      state.kRange = b.dataset.range;
+      $("krange").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      drawKline(state.kData);
+    });
+    drawKline(s.data);
+  }
 }
 
 function drawKline(d) {
-  const k = d.kline, x = k.d, up = css("--up-mark"), down = css("--down-mark");
+  const full = d.kline, last = full.d[full.d.length - 1];
+  const [, label, months] = K_RANGES[state.kRange] || K_RANGES["1y"];
+  const from = monthsBefore(last, months);
+  let i0 = full.d.findIndex((t) => t >= from); if (i0 < 0) i0 = 0;
+  const k = Object.fromEntries(Object.entries(full).map(([key, arr]) => [key, arr.slice(i0)])), x = k.d;
+  const up = css("--up-mark"), down = css("--down-mark");
+  $("kline-title").textContent = label;
+  $("kline-span").textContent = `${x[0]} ~ ${last}（${x.length} 個交易日）`;
+  // 資料不足所選尺度（例如上市未滿五年）時如實標示，不補值
+  // 容許 14 天：所選起點可能落在農曆年等長假
+  const short = (Date.parse(x[0]) - Date.parse(from)) / 86400000 > 14;
+  $("kline-note").hidden = !short;
+  if (short) $("kline-note").textContent = `⚠ 這檔標的只有 ${x[0]} 起的資料，不足${label.slice(1)}`;  // 近五年 → 不足五年
   const traces = [{
     type: "candlestick", x, open: k.o, high: k.h, low: k.l, close: k.c, name: "K 線", showlegend: false,
     increasing: { line: { color: up, width: 1 }, fillcolor: up }, decreasing: { line: { color: down, width: 1 }, fillcolor: down },
   }];
+  // 端點標籤避開最後一根 K 棒：K 棒越少（越寬）往右多移
+  const labelShift = 6 + Math.min(18, 420 / x.length);
   const ann = [];
   Object.entries(SNAP.data.ma_labels).forEach(([key, label]) => {
     traces.push({ type: "scatter", mode: "lines", x, y: k[key], name: label, connectgaps: false,
       line: { color: css(`--${key}`), width: 1.5 }, hovertemplate: `${label} %{y:,.2f}<extra></extra>` });
     let i = k[key].length - 1; while (i >= 0 && k[key][i] == null) i--;
-    if (i >= 0) ann.push({ x: x[i], y: k[key][i], text: label.split(" ")[0], xanchor: "left", xshift: 6, showarrow: false, font: { size: 10, color: css("--ink-2") } });
+    if (i >= 0) ann.push({ x: x[i], y: k[key][i], text: label.split(" ")[0], xanchor: "left", xshift: labelShift, showarrow: false, font: { size: 10, color: css("--ink-2") } });
   });
   // 均線收斂時端點標籤會重疊：以價格區間約 7% 為最小間距往下錯開（只移標籤，不動線）
   const lo = Math.min(...k.l.filter((v) => v != null), ...ann.map((a) => a.y)), hi = Math.max(...k.h.filter((v) => v != null), ...ann.map((a) => a.y));
@@ -444,9 +482,9 @@ function drawKline(d) {
   traces.push({ type: "bar", x, y: k.v, yaxis: "y2", name: "成交量", showlegend: false,
     marker: { color: k.c.map((c, i) => (i > 0 && c < k.c[i - 1] ? down : up)), opacity: 0.55 }, hovertemplate: "成交量 %{y:,}<extra></extra>" });
   const layout = plotLayout((ax) => ({
-    margin: { l: 60, r: 44, t: 28, b: 32 }, showlegend: true,
+    margin: { l: 60, r: 60, t: 28, b: 32 }, showlegend: true,
     legend: { orientation: "h", x: 0, y: 1.08, font: { size: 11, color: css("--ink-2") } },
-    xaxis: Object.assign({}, ax, { range: [x[0], x[x.length - 1]], rangeslider: { visible: false }, rangebreaks: [{ values: missingDays(x) }], showspikes: true, spikemode: "across", spikethickness: 1, spikecolor: css("--axis") }),
+    xaxis: Object.assign({}, ax, { autorange: true, rangeslider: { visible: false }, rangebreaks: [{ bounds: ["sat", "mon"] }, { values: missingWeekdays(x) }], showspikes: true, spikemode: "across", spikethickness: 1, spikecolor: css("--axis") }),
     yaxis: Object.assign({}, ax, { domain: [0.3, 1], title: axisTitle(`價格（${d.currency || ""}）`) }),
     yaxis2: Object.assign({}, ax, { domain: [0, 0.22], title: axisTitle("成交量（股）") }),
     hovermode: "x unified", annotations: ann,

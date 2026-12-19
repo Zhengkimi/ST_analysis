@@ -30,9 +30,9 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 CFG = {
     "market": ["TAIEX", "^GSPC", "ZZZZZQ"],  # ZZZZZQ 不存在：必須顯示為失敗卡片
     "screen": {"top_n": 3, "categories": ["tw_etf"]},
-    "custom": ["2330", "2454", "AAPL", "9999"],  # 9999 不存在
+    "custom": ["2330", "2454", "AAPL", "00981A", "9999"],  # 9999 不存在；00981A 上市未滿五年
     "benchmarks": ["0050", "SPY"],
-    "kline_days": 365,
+    "kline_days": 1827,
     "backtest_years": 5,
     "news_per_stock": 2,
     "news_days": 7,
@@ -201,3 +201,42 @@ def test_browser_backtest_matches_python_engine(page, site, mode, extra):
         assert js_m["max_drawdown_trough"] == py_m["max_drawdown_trough"]
     if mode == "dca":
         assert pm["total_invested"] == extra["contribution"] * int((pf > 0).sum())
+
+
+def _kline_x(page):
+    return page.evaluate("document.getElementById('kline').data[0].x")
+
+
+def test_kline_time_scale_chips(page):
+    """時間尺度：預設「年」，可切換月／季／五年；資料不足五年的標的要明確標示。"""
+    chips = page.locator("#krange button")
+    assert chips.all_inner_texts() == ["月", "季", "年", "五年"]
+    assert page.locator('#krange [data-range="1y"]').get_attribute("aria-pressed") == "true"
+    x = _kline_x(page)
+    last = date.fromisoformat(x[-1])
+    assert timedelta(days=350) <= last - date.fromisoformat(x[0]) <= timedelta(days=366)
+    assert "近一年" in page.locator("#kline-title").inner_text()
+
+    page.click('#krange [data-range="1m"]')
+    x = _kline_x(page)
+    assert 15 <= len(x) <= 24 and "近一個月" in page.locator("#kline-title").inner_text()
+    assert page.locator("#kline-span").inner_text().startswith(x[0])
+    page.click('#krange [data-range="1q"]')
+    assert 50 <= len(_kline_x(page)) <= 66
+
+    page.click('#krange [data-range="5y"]')
+    x = _kline_x(page)
+    assert timedelta(days=1800) <= date.fromisoformat(x[-1]) - date.fromisoformat(x[0]) <= timedelta(days=1827)
+    assert page.locator("#kline-note").is_hidden()
+    ma240 = page.evaluate("document.getElementById('kline').data[3].y")
+    assert ma240[0] is not None, "抓取時多留回看區間，五年圖起點就有年線"
+
+    # 切換標的時保留尺度；00981A 上市未滿五年 → 從第一個交易日開始並標示不足
+    page.click('#cat-tabs [data-cat="custom"]')
+    page.click('#screen-panel tr.pick[data-sym="00981A"]')
+    page.wait_for_function("document.getElementById('stock-panel').innerText.includes('00981A') && document.querySelector('#kline .main-svg')")
+    assert page.locator('#krange [data-range="5y"]').get_attribute("aria-pressed") == "true"
+    note = page.locator("#kline-note")
+    assert note.is_visible() and "不足五年" in note.inner_text()
+    assert _kline_x(page)[0] >= "2025-05-01"
+    assert page.errors == [], page.errors

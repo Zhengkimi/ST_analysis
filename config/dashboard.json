@@ -7,7 +7,7 @@
   },
   "custom": ["2330", "2454", "2317", "AAPL", "NVDA", "MSFT"],
   "benchmarks": ["0050", "SPY"],
-  "kline_days": 365,
+  "kline_days": 1827,
   "backtest_years": 10,
   "news_per_stock": 3,
   "news_days": 7,

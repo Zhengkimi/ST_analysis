@@ -118,6 +118,6 @@ def test_repo_config_is_valid():
     cfg = load_config()
     assert cfg["market"] and cfg["custom"] and cfg["benchmarks"]
     assert set(cfg["screen"]["categories"]) == {"tw_stock", "tw_etf", "us_stock", "us_etf"}
-    assert cfg["kline_days"] == 365
+    assert cfg["kline_days"] == 1827  # 約 5 年，前端可切換月／季／年／五年
     bt = cfg["backtest_default"]
     assert len(bt["symbols"]) == len(bt["weights"]) and sum(bt["weights"]) == pytest.approx(1.0)
