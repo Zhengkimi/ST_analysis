@@ -28,6 +28,8 @@
 - [x] **Phase 2.1** — Dashboard 彈性化：四類選股排行＋自行輸入、K 線一年＋月／季／年線、回測可選單筆／定期定額與區間
 - [x] **Phase 3** — `src/social_renderer.py`（IG/Threads 圖卡）、`src/line_bot.py`（Google Sheets + Cloud Run Dockerfile）（2026-12-19 驗收通過）
 - [ ] **Phase 4** — 上線部署：GitHub Pages 儀表板、LINE Bot 部署到 Cloud Run、真實 Google Sheets、Cloud Scheduler 每日快報（進行中）
+  - [x] GitHub Pages 已上線：https://zhengkimi.github.io/ST_analysis/（平日台北 13:40 與美股收盤後自動更新）
+  - [ ] LINE Bot：部署精靈 `scripts/deploy_line_bot.sh` 已完成，待建立 GCP 專案與 LINE 官方帳號後執行
 
 詳細變更請見 `git log`。
 
@@ -365,3 +367,10 @@ uv run python -m src.social_renderer NVDA --caption "（約 100 字文案）"
 - 檢查機制新增三項：有新聞時必須寫出媒體名稱；新聞標題與摘要的英文金額單位可換算（$23 Billion ↔ 230 億美元）；字數放寬為 80～160 字。
 - 以 social-editor 角色依 2026-12-18 實際資料撰寫 4 張範例（2330、NVDA、3138、櫃買指數），全部通過檢查並產圖。
 - 新增測試：英文金額單位換算（離線）、未寫出處被拒、5 種操作建議用語被拒，同時確認觀察重點可通過。
+
+### Phase 4（進行中）：GitHub Pages 上線（2026-12-19）
+
+- 建立公開 repo https://github.com/Zhengkimi/ST_analysis ，Pages 改由 GitHub Actions 部署。
+- 第一次執行失敗：`astral-sh/setup-uv` 沒有 `v10` 這種主版本標籤。已改為固定 `v10.4.2`，uv 固定 0.14.0（與 Dockerfile 相同）。其餘三個 action 的 `v7`／`v5` 標籤都已確認存在。
+- 第二次執行成功：離線測試通過，產出 74 個標的、成功 119 項、失敗 39 項，與本機結果相同。39 項失敗全部是「查無新聞」（多為 ETF 與槓桿型商品），報價、排行與走勢沒有任何失敗；GitHub 美國機房可以正常連到證交所與櫃買中心。
+- 新增 LINE Bot 部署精靈 `scripts/deploy_line_bot.sh`（9 步），尚未執行。
