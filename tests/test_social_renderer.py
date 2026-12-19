@@ -79,7 +79,10 @@ def test_rounded_real_numbers_are_accepted(card):
     q = c["quote"]
     text = (f"{c['name']}（{c['symbol']}）收 {q['price']:,.0f} 元，"
             f"漲跌幅 {abs(q['change_pct']):.1f}%。" + "這是一段用來湊足字數的說明文字，不含任何其他數字。" * 3)
-    if not c["news"]:
+    if c["news"]:
+        n = c["news"][0]
+        text += "公告指出相關事項。" if n["kind"] == "重大訊息" else f"{n['publisher']} 有相關報導。"
+    else:
         text += social.NO_NEWS_PHRASE
     assert social.verify_caption(text, c) == []
 
@@ -114,3 +117,26 @@ def test_index_without_history_still_renders_with_error(tmp_path):
 def test_card_id_cannot_escape_output_dir(tmp_path):
     res = social.render_card("../../etc/passwd_20260101_000000", None, tmp_path)
     assert res["status"] == "error" and "格式" in res["error"]
+
+
+def test_caption_must_cite_news(card):
+    d, out = card
+    c = social.load_card(d["card_id"], out)
+    if not c["news"]:
+        pytest.skip("本次查無新聞")
+    draft = social.draft_caption(c)
+    assert social.cites_news(draft, c), "事實草稿也要寫出新聞出處"
+    stripped = draft
+    for n in c["news"]:
+        stripped = stripped.replace(n["publisher"], "某媒體")
+    stripped = stripped.replace("公告", "消息")
+    assert any("寫明出處" in p for p in social.verify_caption(stripped, c))
+
+
+@pytest.mark.parametrize("phrase", ["可逢低布局", "建議持有", "跌破就停損", "現在進場", "明年上看更高"])
+def test_trading_advice_is_rejected_but_observation_is_allowed(card, phrase):
+    d, out = card
+    c = social.load_card(d["card_id"], out)
+    draft = social.draft_caption(c)
+    assert any("投資建議" in p for p in social.verify_caption(draft + phrase + "。", c))
+    assert social.verify_caption(draft + "觀察重點：可留意後續公告與成交量變化。", c) == []

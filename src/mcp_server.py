@@ -151,7 +151,8 @@ def build_dashboard_snapshot(write: bool = True) -> dict[str, Any]:
 @mcp.tool(annotations=READ_ONLY)
 def prepare_social_card(symbol: str) -> dict[str, Any]:
     """社群圖卡第 1 步：抓取報價、近 3 個月收盤價與近 3 日新聞，存成圖卡資料並回傳 card_id。
-    撰寫文案時只能使用這裡回傳的數字與新聞；news 為空時文案必須寫「無明確新聞原因」。
+    撰寫文案時只能使用這裡回傳的數字與新聞，結構為「事實 → 新聞（寫明出處）→ 觀察重點（客觀建議）」；
+    news 為空時文案必須寫「無明確新聞原因」。規則見回傳的 caption_rules。
     回傳的 spark 只含統計值（高低點、區間報酬），逐日序列留在檔案中。"""
     env = social.prepare_card(symbol)
     if env["status"] == "ok" and env["data"].get("spark"):
@@ -161,8 +162,12 @@ def prepare_social_card(symbol: str) -> dict[str, Any]:
     if env["status"] == "ok":
         env["data"]["caption_rules"] = {
             "length": f"{social.CAPTION_MIN}～{social.CAPTION_MAX} 字（不含來源，來源由程式自動附加）",
-            "numbers": "每個數字都必須是本次資料的數值（可四捨五入）或新聞標題中的數字，否則拒絕產圖",
-            "no_news": f"news 為空時必須寫「{social.NO_NEWS_PHRASE}」",
+            "numbers": "每個數字都必須是本次資料的數值（可四捨五入）或新聞標題、摘要中的數字（英文 billion 等可換算成億），否則拒絕產圖",
+            "structure": "事實（收盤價、漲跌、近 3 個月走勢）→ 新聞（寫明媒體名稱；官方公告寫「公告」）→ "
+                         "觀察重點（客觀建議：依新聞或數據提出可留意的事件、指標或風險）",
+            "cite_news": "news 不為空時，至少引用一則並寫出媒體名稱，否則拒絕產圖",
+            "advice_scope": "客觀建議只限觀察重點與風險提示，必須對應到新聞或數據；不可給買賣操作建議、目標價或價格預測",
+            "no_news": f"news 為空時必須寫「{social.NO_NEWS_PHRASE}」，觀察重點只能根據價格數據",
             "banned": social.BANNED,
             "draft": social.draft_caption(social.load_card(env["data"]["card_id"])),
         }

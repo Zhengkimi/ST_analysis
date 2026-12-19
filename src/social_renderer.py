@@ -6,9 +6,10 @@
 
 文案由 social-editor 子代理撰寫（約 100 字）；未提供時使用 draft_caption() 產生「只陳述事實」的草稿。
 verify_caption() 是防幻覺閘門：
-- 文案中每個數字都必須能對應到本次抓取的資料（報價、區間統計、日期、新聞標題中的數字）
+- 文案中每個數字都必須能對應到本次抓取的資料（報價、區間統計、日期、新聞標題與摘要中的數字）
 - 查無新聞時，文案必須寫明「無明確新聞原因」
-- 禁止投資建議用語；長度約 100 字（70～150 字）
+- 有新聞時須至少引用一則（寫出媒體名稱，官方公告寫「公告」）
+- 可提出「客觀建議」（觀察重點、風險提示），但禁止買賣操作建議與價格預測用語；長度約 100 字（80～160 字）
 來源清單由程式依實際資料自動附在文案後，不由撰稿者手寫。
 
 CLI：uv run python -m src.social_renderer 2330 [--caption "…" | --caption-file 檔案]
@@ -41,11 +42,15 @@ WIDTH, HEIGHT = 1080, 1350
 SPARK_MONTHS = 3
 NEWS_DAYS = 3
 NEWS_LIMIT = 3
-CAPTION_MIN, CAPTION_MAX = 70, 150
+CAPTION_MIN, CAPTION_MAX = 80, 160
 NO_NEWS_PHRASE = "無明確新聞原因"
 DISCLAIMER = "本內容僅為資訊整理，非投資建議。"
-BANNED = ["建議買進", "建議賣出", "建議加碼", "建議減碼", "買進訊號", "賣出訊號", "目標價", "必漲", "必跌",
-          "穩賺", "保證獲利", "飆股", "明牌", "梭哈", "all in"]
+# 「客觀建議」只限觀察重點與風險提示；以下為買賣操作建議、價格預測或誇大用語，一律不得出現在文案中。
+# （在台灣對特定個股公開提供買賣建議，可能涉及證券投資顧問的執照規範）
+BANNED = ["建議買", "建議賣", "建議加碼", "建議減碼", "建議持有", "可以買", "值得買", "應該買", "該買", "該賣",
+          "買進訊號", "賣出訊號", "買點", "賣點", "進場", "出場", "上車", "下車", "抄底", "逢低買", "逢低布局",
+          "逢高賣", "逢高減碼", "停損", "停利", "目標價", "上看", "必漲", "必跌", "穩賺", "保證獲利", "飆股", "明牌",
+          "梭哈", "all in"]
 RENDERER_NAME = "st-analysis social renderer"
 
 
@@ -129,6 +134,11 @@ def load_card(card_id: str, out_dir: Path = OUTPUT_DIR) -> dict[str, Any]:
 
 _NUM = re.compile(r"(?<![A-Za-z])(\d[\d,]*(?:\.\d+)?)\s*(萬|億|兆)?")
 _MULT = {None: 1, "萬": 1e4, "億": 1e8, "兆": 1e12}
+# 新聞標題（含英文）的數字：$23 Billion、$1.2B、500 million 也要換算，文案才能寫成「230 億美元」
+_TITLE_NUM = re.compile(r"(?<![A-Za-z])(\d[\d,]*(?:\.\d+)?)(?:\s*(萬|億|兆|trillion|billion|million|bn|mn)\b|(B|M|T)\b|\s*(萬|億|兆))?",
+                        re.IGNORECASE)
+_TITLE_MULT = {"萬": 1e4, "億": 1e8, "兆": 1e12, "trillion": 1e12, "billion": 1e9, "million": 1e6, "bn": 1e9, "mn": 1e6,
+               "b": 1e9, "m": 1e6, "t": 1e12}
 
 
 def _date_tokens(iso: str | None) -> set[str]:
@@ -152,9 +162,10 @@ def _allowed(card: dict[str, Any]) -> tuple[list[float], set[str]]:
             tokens |= _date_tokens(s[k])
         tokens |= _date_tokens(s["dates"][0]) | _date_tokens(s["dates"][-1])
     for n in card["news"]:
-        for num, unit in _NUM.findall(n["title"]):
+        for num, *units in _TITLE_NUM.findall(f"{n['title']} {n.get('summary') or ''}"):  # 標題與摘要
+            unit = next((u for u in units if u), "")
             tokens.add(num)
-            values.append(float(num.replace(",", "")) * _MULT[unit or None])
+            values.append(float(num.replace(",", "")) * _TITLE_MULT.get(unit.lower(), 1))
         published = datetime.fromisoformat(n["published_at"]).astimezone(TZ).date().isoformat()
         tokens |= _date_tokens(published)
     return values, tokens
@@ -172,6 +183,18 @@ def caption_length(caption: str) -> int:
     return len(re.sub(r"\s", "", caption))
 
 
+def cites_news(caption: str, card: dict[str, Any]) -> bool:
+    """文案是否引用了至少一則本次新聞（寫出媒體名稱；官方重大訊息寫「公告」即可）。"""
+    low = caption.lower()
+    for n in card["news"]:
+        if n.get("kind") == "重大訊息" and ("公告" in caption or "重大訊息" in caption):
+            return True
+        pub = (n.get("publisher") or "").strip()
+        if pub and (pub.lower() in low or pub.lower().removesuffix(" video") in low):
+            return True
+    return False
+
+
 def verify_caption(caption: str, card: dict[str, Any]) -> list[str]:
     """回傳問題清單；空清單代表通過。"""
     problems = []
@@ -183,6 +206,9 @@ def verify_caption(caption: str, card: dict[str, Any]) -> list[str]:
             problems.append(f"含投資建議或誇大用語「{w}」")
     if not card["news"] and NO_NEWS_PHRASE not in caption:
         problems.append(f"本次查無相關新聞，文案必須寫明「{NO_NEWS_PHRASE}」，不可自行推測原因")
+    if card["news"] and not cites_news(caption, card):
+        names = "、".join(dict.fromkeys(n["publisher"] for n in card["news"] if n.get("publisher")))
+        problems.append(f"文案須結合新聞並寫明出處：至少提到一則新聞的媒體名稱（{names}），官方公告可寫「公告」")
     values, tokens = _allowed(card)
     bad = [f"{num}{unit}" for num, unit in _NUM.findall(caption)
            if num not in tokens and not _matches(num, unit or None, values)]
@@ -196,7 +222,7 @@ def _fmt(x: float, nd: int = 2) -> str:
 
 
 def draft_caption(card: dict[str, Any]) -> str:
-    """只陳述事實的草稿（不推論原因）；需要分析時由 social-editor 改寫。"""
+    """只陳述事實的草稿（不推論原因、不含觀察重點）；結合新聞的客觀建議由 social-editor 撰寫。"""
     q, unit = card["quote"], _unit(card)
     d = date.fromisoformat(q["as_of"][:10])
     move = "上漲" if (q["change"] or 0) > 0 else "下跌" if (q["change"] or 0) < 0 else "平盤"
@@ -210,12 +236,24 @@ def draft_caption(card: dict[str, Any]) -> str:
         parts.append(f"近 {card['spark_months']} 個月累計{trend} {_fmt(abs(s['return_pct']))}%，"
                      f"區間高點 {_fmt(s['high'])}、低點 {_fmt(s['low'])} {unit}。")
     if card["news"]:
-        parts.append(f"近 {card['news_days']} 日相關新聞或公告 {len(card['news'])} 則，標題與出處見下方。")
+        first = card["news"][0]
+        src = "公告" if first.get("kind") == "重大訊息" else first["publisher"]
+        more = f"等 {len(card['news'])} 則" if len(card["news"]) > 1 else ""
+        parts.append(f"近 {card['news_days']} 日有 {src}{more}相關新聞或公告，標題見下方。")
     else:
         parts.append(f"近 {card['news_days']} 日{NO_NEWS_PHRASE}。")
     text = "".join(parts)
-    if caption_length(text) < CAPTION_MIN and q.get("high") is not None and q.get("low") is not None:
-        text += f"當日最高 {_fmt(q['high'])}、最低 {_fmt(q['low'])}。"
+    extras = []  # 字數不足時依序補上當日行情（皆為本次報價）
+    if q.get("high") is not None and q.get("low") is not None:
+        extras.append(f"當日最高 {_fmt(q['high'])}、最低 {_fmt(q['low'])}。")
+    if q.get("open") is not None:
+        extras.append(f"開盤 {_fmt(q['open'])}。")
+    if q.get("prev_close") is not None:
+        extras.append(f"前一交易日收 {_fmt(q['prev_close'])}。")
+    for e in extras:
+        if caption_length(text) >= CAPTION_MIN:
+            break
+        text += e
     return text
 
 
