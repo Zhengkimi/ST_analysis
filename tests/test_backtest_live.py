@@ -122,3 +122,66 @@ def test_any_missing_symbol_fails_whole_backtest():
 )
 def test_invalid_inputs_are_errors(kwargs):
     assert_error(run_backtest(start=START, end=END, **kwargs))
+
+
+# ---------------------------------------------------------------- 定期定額（DCA）
+
+def test_dca_matches_independent_simulation():
+    """以獨立邏輯判斷每月投入日並逐日累積股數，與引擎的期末市值、累計投入比對。"""
+    amt, day, w = 10_000.0, 6, {"2330": 0.7, "2454": 0.3}
+    r = run_backtest(list(w), weights=list(w.values()), start=START, end=END, mode="dca", contribution=amt, dca_day=day)
+    d = assert_ok(r)
+    px = {s: _adj_by_date(s) for s in w}
+    bench = _adj_by_date("0050")
+    dates = sorted(set.intersection(*(set(p) for p in px.values()), set(bench)))
+
+    buy_days, done_months = [dates[0]], {dates[0][:7]}
+    for x in dates[1:]:
+        if x[:7] not in done_months and int(x[8:]) >= day:
+            buy_days.append(x)
+            done_months.add(x[:7])
+    shares = {s: 0.0 for s in w}
+    for x in buy_days:
+        for s in w:
+            shares[s] += amt * w[s] / px[s][x]
+    final = sum(shares[s] * px[s][dates[-1]] for s in w)
+
+    assert d["mode"] == "dca"
+    assert d["total_invested"] == pytest.approx(amt * len(buy_days))
+    assert d["portfolio"]["final_value"] == pytest.approx(final, rel=1e-5)
+    assert d["portfolio"]["metrics"]["total_return"] == pytest.approx(final / (amt * len(buy_days)) - 1, rel=1e-4)
+    assert d["equity_curve"][-1]["invested"] == pytest.approx(amt * len(buy_days))
+
+
+def test_dca_xirr_zeroes_npv():
+    d = assert_ok(run_backtest(["AAPL"], start=START, end=END, mode="dca", contribution=500, dca_day=15))
+    curve = d["equity_curve"]
+    from datetime import date
+    flows, prev = [], 0.0
+    for pt in curve:
+        if pt["invested"] > prev:
+            flows.append((date.fromisoformat(pt["date"]), -(pt["invested"] - prev)))
+            prev = pt["invested"]
+    flows.append((date.fromisoformat(curve[-1]["date"]), d["portfolio"]["final_value"]))
+    r = d["portfolio"]["metrics"]["xirr"]
+    t0 = flows[0][0]
+    npv = sum(cf / (1 + r) ** ((t - t0).days / 365.25) for t, cf in flows)
+    assert abs(npv) / d["total_invested"] < 1e-4
+
+
+def test_lump_sum_xirr_equals_cagr():
+    m = assert_ok(run_backtest(["SPY"], start=START, end=END))["portfolio"]["metrics"]
+    assert m["xirr"] == pytest.approx(m["cagr"], abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(mode="dca"),                                       # 缺 contribution
+        dict(mode="dca", contribution=1000, dca_day=31),        # 日期超出範圍
+        dict(mode="dca", contribution=1000, rebalance="monthly"),
+        dict(mode="weekly"),
+    ],
+)
+def test_invalid_dca_inputs_are_errors(kwargs):
+    assert_error(run_backtest(["AAPL"], start=START, end=END, **kwargs))

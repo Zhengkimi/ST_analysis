@@ -47,6 +47,7 @@ class PriceFrame:
     fetched_at: str
     dropped_nan_rows: int
     currency: str | None
+    name: str | None = None
 
 
 def fetch_price_frame(sym: Symbol, start: date, end: date, timeout: float = DEFAULT_TIMEOUT) -> PriceFrame:
@@ -86,7 +87,8 @@ def fetch_price_frame(sym: Symbol, start: date, end: date, timeout: float = DEFA
             last_error = SourceError(f"Yahoo Finance 的 {ysym} 在 {start}~{end} 無有效收盤價", YAHOO_NAME, url)
             continue
         meta = getattr(ticker, "history_metadata", None) or {}
-        return PriceFrame(df, ysym, url, fetched_at, before - len(df), meta.get("currency"))
+        return PriceFrame(df, ysym, url, fetched_at, before - len(df), meta.get("currency"),
+                          meta.get("longName") or meta.get("shortName"))
 
     assert last_error is not None
     raise last_error

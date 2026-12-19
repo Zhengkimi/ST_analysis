@@ -23,6 +23,7 @@ from mcp_types import ToolAnnotations  # noqa: E402
 
 from src import core  # noqa: E402
 from src.core import dashboard  # noqa: E402
+from src.core.screener import screen_market as core_screen_market  # noqa: E402
 
 INSTRUCTIONS = """台美股分析工具。鐵律：
 1. 每個 tool 回傳 envelope：status、data、source_name、source_url、fetched_at。
@@ -33,7 +34,7 @@ INSTRUCTIONS = """台美股分析工具。鐵律：
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-mcp = MCPServer(name="st-analysis", instructions=INSTRUCTIONS, version="0.2.0")
+mcp = MCPServer(name="st-analysis", instructions=INSTRUCTIONS, version="0.3.0")
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
@@ -52,6 +53,14 @@ def get_market_overview(symbols: list[str] | None = None) -> dict[str, Any]:
     if not symbols:
         symbols = dashboard.load_config()["market"]
     return dashboard.get_market_overview(symbols)
+
+
+@mcp.tool(annotations=READ_ONLY)
+def screen_market(category: str, top_n: int = 5) -> dict[str, Any]:
+    """選股排行：category 為 tw_stock（台股個股）、tw_etf（台股ETF）、us_stock（美股個股）、us_etf（美股ETF）。
+    data.rankings 含 market_cap（市值）、volume（成交量）、gainers（漲幅）、losers（跌幅）前 top_n 名；
+    data.filters 寫明計算方式與流動性門檻，轉述排行時必須一併說明。"""
+    return core_screen_market(category, top_n)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -97,11 +106,17 @@ def run_backtest(
     initial_capital: float = 1_000_000.0,
     rebalance: str = "none",
     include_equity_curve: bool = False,
+    mode: str = "lump_sum",
+    contribution: float | None = None,
+    dca_day: int = 1,
 ) -> dict[str, Any]:
-    """投資組合回測（Yahoo Finance Adjusted Close）。weights 省略為等權重、總和須為 1；
-    rebalance 可為 none / monthly / quarterly / yearly；benchmark 預設台股 0050、美股 SPY。
+    """投資組合回測（Yahoo Finance Adjusted Close）。weights 省略為等權重、總和須為 1。
+    mode="lump_sum" 單筆投入 initial_capital，rebalance 可為 none / monthly / quarterly / yearly；
+    mode="dca" 每月第 dca_day 日（1~28，遇假日順延）投入 contribution，此時 rebalance 須為 none。
+    benchmark 預設台股 0050、美股 SPY。定期定額請引用 metrics.xirr（資金加權年化）。
     預設不回傳逐日淨值曲線以節省篇幅（include_equity_curve=True 可取得）。"""
-    r = core.run_backtest(symbols, weights, start, end, benchmark, initial_capital, rebalance)
+    r = core.run_backtest(symbols, weights, start, end, benchmark, initial_capital, rebalance,
+                          mode=mode, contribution=contribution, dca_day=dca_day)
     if r["status"] == "ok" and not include_equity_curve:
         r["meta"]["equity_curve_points"] = len(r["data"].pop("equity_curve"))
     return r
@@ -109,19 +124,21 @@ def run_backtest(
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True))
 def build_dashboard_snapshot(write: bool = True) -> dict[str, Any]:
-    """依 config/dashboard.json 重新抓取全部資料並（預設）寫入 docs/data.json。
-    全部來源失敗時不覆寫既有檔案。回傳摘要：狀態、成功／失敗數與每個失敗項目的原因。"""
-    snapshot = dashboard.build_snapshot(dashboard.load_config())
+    """依 config/dashboard.json 重新抓取全部資料（大盤、四類選股排行、每檔 K 線／還原股價／新聞），
+    並（預設）寫入 docs/data.json 與 docs/data/series/。全部來源失敗時不覆寫既有檔案。
+    回傳摘要：狀態、成功／失敗數、資料集標的數與每個失敗項目的原因。"""
+    snapshot, files = dashboard.build_snapshot(dashboard.load_config())
     errors = dashboard.summarize_errors(snapshot)
     written = None
     if write and snapshot["status"] == "ok":
-        written = str(dashboard.write_snapshot(snapshot))
+        written = str(dashboard.write_snapshot(snapshot, files))
     return {
         "status": snapshot["status"],
         "fetched_at": snapshot["fetched_at"],
         "ok_count": snapshot["meta"].get("ok_count"),
         "error_count": snapshot["meta"].get("error_count"),
         "errors": errors,
+        "universe_size": len(files),
         "written_to": written,
     }
 

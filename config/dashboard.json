@@ -1,24 +1,25 @@
 {
-  "_comment": "Dashboard 設定：自選股與投組權重是使用者的選擇（非資料），所有數字皆於執行時即時抓取。請依需求修改。",
+  "_comment": "Dashboard 設定。自選清單與回測預設是使用者的選擇（非資料），所有數字皆於執行時即時抓取。",
   "market": ["TAIEX", "TPEX", "^GSPC", "^IXIC", "^DJI", "^SOX"],
-  "watchlist": ["2330", "2454", "2317", "AAPL", "NVDA", "MSFT"],
-  "history_days": 180,
+  "screen": {
+    "top_n": 5,
+    "categories": ["tw_stock", "tw_etf", "us_stock", "us_etf"]
+  },
+  "custom": ["2330", "2454", "2317", "AAPL", "NVDA", "MSFT"],
+  "benchmarks": ["0050", "SPY"],
+  "kline_days": 365,
+  "backtest_years": 10,
   "news_per_stock": 3,
   "news_days": 7,
-  "portfolios": [
-    {
-      "name": "台股範例組合（請自行修改）",
-      "symbols": ["2330", "2454", "2317"],
-      "weights": [0.5, 0.3, 0.2],
-      "years": 3,
-      "rebalance": "quarterly"
-    },
-    {
-      "name": "美股範例組合（請自行修改）",
-      "symbols": ["AAPL", "NVDA", "MSFT"],
-      "weights": null,
-      "years": 3,
-      "rebalance": "quarterly"
-    }
-  ]
+  "backtest_default": {
+    "symbols": ["2330", "2454", "2317"],
+    "weights": [0.5, 0.3, 0.2],
+    "mode": "dca",
+    "contribution": 10000,
+    "dca_day": 6,
+    "years": 5,
+    "benchmark": "0050",
+    "rebalance": "none",
+    "initial_capital": 1000000
+  }
 }

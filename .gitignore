@@ -28,3 +28,7 @@ output/
 
 # Claude Code 本機設定
 .claude/settings.local.json
+
+# Dashboard 產出（由 CI 產生並部署至 GitHub Pages，不進版控）
+docs/data.json
+docs/data/

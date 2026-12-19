@@ -1,5 +1,8 @@
 name: Update Dashboard
 
+# 產生 docs/data.json 與 docs/data/series/*.json 後直接部署到 GitHub Pages（不 commit 資料檔，避免每日數 MB 膨脹版控）。
+# 需在 repo Settings → Pages → Build and deployment → Source 選「GitHub Actions」。
+
 on:
   schedule:
     # GitHub cron 使用 UTC；排程可能延遲數分鐘到數十分鐘
@@ -8,16 +11,18 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: update-dashboard
   cancel-in-progress: false
 
 jobs:
-  update:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -31,18 +36,21 @@ jobs:
       - name: Offline tests (schema / symbols / filters)
         run: uv run pytest -m "not live" -q
 
-      - name: Build docs/data.json
-        # 全部來源失敗時 exit 1 且不覆寫舊檔；部分失敗會在 log 列出 [error] 並照常寫入
+      - name: Build dashboard data
+        # 全部來源失敗時 exit 1，本次不部署（線上保留上一版，前端顯示其 fetched_at）；
+        # 部分失敗會在 log 列出 [error] 並照常部署，失敗項目在頁面上標示為「資料取得失敗」
         run: uv run python -m src.build_dashboard
 
-      - name: Commit data.json
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data.json
-          if git diff --cached --quiet; then
-            echo "data.json 無變更"
-            exit 0
-          fi
-          git commit -m "chore(dashboard): update data.json"
-          git push
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

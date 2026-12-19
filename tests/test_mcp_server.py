@@ -12,6 +12,7 @@ from tests.conftest import assert_envelope, assert_error, assert_ok
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_TOOLS = {
+    "screen_market",
     "get_quote", "get_market_overview", "get_history", "get_stock_news",
     "search_news", "run_backtest", "build_dashboard_snapshot",
 }

@@ -206,8 +206,9 @@ def get_stock_news(
     limit: int = 10,
     days: int = 7,
     timeout: float = DEFAULT_TIMEOUT,
+    name: str | None = None,
 ) -> dict[str, Any]:
-    """個股（或指數）近期新聞。"""
+    """個股（或指數）近期新聞。台股可傳入 name（例如取自官方行情）以省去 MIS 名稱查詢。"""
     try:
         _validate(limit, days)
         sym = resolve(symbol, market)
@@ -219,6 +220,9 @@ def get_stock_news(
 
     if sym.is_index:
         query = f"台股 {sym.display}"
+        name_note = None
+    elif name:
+        query = f"{name.strip()} {sym.code}"
         name_note = None
     else:
         try:
