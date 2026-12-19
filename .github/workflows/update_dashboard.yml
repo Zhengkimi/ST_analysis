@@ -26,8 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv 不提供 v10 這類主版本標籤，需寫完整版本號
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
+          version: "0.14.0"  # 與 Dockerfile 相同
           enable-cache: true
 
       - name: Install dependencies
