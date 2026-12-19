@@ -88,14 +88,16 @@ def get_history(
 
 @mcp.tool(annotations=READ_ONLY)
 def get_stock_news(symbol: str, market: str | None = None, limit: int = 10, days: int = 7) -> dict[str, Any]:
-    """個股近期新聞（台股：Google News；美股：Yahoo Finance）。每則含 title、publisher、url、published_at，
+    """個股近期新聞。台股：證交所／櫃買中心每日重大訊息（kind="重大訊息"，僅最新一日）＋ Yahoo Finance 英文新聞
+    （只保留相關代號 ≤3 檔的報導）；美股：Yahoo Finance。每則含 title、publisher、url、published_at、kind，
     已濾除論壇貼文與資料頁。查無新聞時回傳 error——此時必須寫「無明確新聞原因」。"""
     return core.get_stock_news(symbol, market, limit, days)
 
 
 @mcp.tool(annotations=READ_ONLY)
 def search_news(query: str, market: str = "TW", limit: int = 10, days: int = 7) -> dict[str, Any]:
-    """關鍵字新聞搜尋（Google News RSS；market="TW" 繁中、"US" 英文）。適合大盤、產業、總經新聞。"""
+    """關鍵字新聞搜尋（Yahoo Finance Search）。以英文公司名或主題查詢效果最好（例如 "TSMC"、"Nvidia"），
+    中文關鍵字常無結果；market 僅作標記。查無結果時回傳 error。"""
     return core.search_news(query, market, limit, days)
 
 

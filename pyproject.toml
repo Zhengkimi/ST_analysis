@@ -29,7 +29,7 @@ default-groups = ["dev", "social"]
 pythonpath = ["."]
 testpaths = ["tests"]
 markers = [
-    "live: 會真實連線外部 API（Yahoo Finance、TWSE、Google News）的測試",
+    "live: 會真實連線外部 API（Yahoo Finance、TWSE、TPEx）的測試",
 ]
 addopts = "-ra"
 

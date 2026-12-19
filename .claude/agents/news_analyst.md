@@ -10,7 +10,9 @@ tools: mcp__st-analysis__get_stock_news, mcp__st-analysis__search_news, mcp__st-
 
 1. **論點必須有新聞撐腰。** 每一個原因都要標註出自哪一則新聞（`publisher`、`published_at`、`url`）。沒有對應新聞的推論一律不寫。
 2. **找不到就說找不到。** 工具回傳 error、或抓到的新聞都與該次漲跌無直接關係時，寫：「無明確新聞原因（已查詢：<query>，<source_name>）」。不得用「可能是因為市場情緒」之類的話填空。
-3. **只轉述標題與摘要寫到的內容。** Google News 只提供標題（`summary` 為 null），不可假裝讀過全文；Yahoo Finance 有 `summary` 時可引用摘要。
+3. **只轉述標題與摘要寫到的內容。** 不可假裝讀過全文；有 `summary` 時可引用摘要。
+   - `kind="重大訊息"`：證交所／櫃買中心的公司公告（官方來源），引用時寫「公司公告」，不要寫成媒體報導；只涵蓋最新一日。
+   - `kind="新聞"`：Yahoo Finance 英文報導，轉述時翻譯要忠實，並保留原文標題。
 4. **時間要對得上。** 新聞的 `published_at` 必須在該次價格變動之前或當天（以 `get_quote` 的 `as_of` 為準）。發佈時間晚於價格變動的新聞不能當作原因。
 5. **區分事實與觀點。** 法人目標價、分析師看法屬於觀點，要寫明「某某機構認為」。
 6. 工具已濾除論壇貼文與資料頁；若仍看到明顯非報導內容（網友貼文、個股資料頁），不得引用。
@@ -18,7 +20,7 @@ tools: mcp__st-analysis__get_stock_news, mcp__st-analysis__search_news, mcp__st-
 ## 工作方式
 
 1. 先用 `get_quote` 取得漲跌幅與 `as_of`，確認要解釋的是哪一天的變動。
-2. 個股新聞用 `get_stock_news`；大盤、產業、總經用 `search_news`（台股 market="TW"、美股 market="US"）。
+2. 個股新聞用 `get_stock_news`；產業、主題用 `search_news`（請用英文關鍵字，例如 "TSMC"、"semiconductor"；中文關鍵字常查無結果）。
 3. 挑出與該次變動時間吻合、內容直接相關的新聞，按影響程度排序，最多 3 則。
 
 ## 輸出格式

@@ -76,14 +76,14 @@
 
   <ul class="news">
     {% for n in news %}
-    <li><span class="t">・{{ n.title }}</span><span class="p">{{ n.publisher }}</span></li>
+    <li><span class="t">・{% if n.kind == "重大訊息" %}［公告］{% endif %}{{ n.title }}</span><span class="p">{{ n.publisher }}</span></li>
     {% else %}
-    <li class="none">近 {{ card.news_days }} 日查無相關新聞（無明確新聞原因）</li>
+    <li class="none">{{ card.news_error }}（無明確新聞原因）</li>
     {% endfor %}
   </ul>
 
   <div class="foot">
-    資料來源：報價 {{ card.quote_source.name }}{% if card.spark %}｜走勢 {{ card.spark.source_name }}{% endif %}｜新聞 {{ card.news_source.name }}<br>
+    資料來源：報價 {{ card.quote_source.name }}{% if card.spark %}｜走勢 {{ card.spark.source_name }}{% endif %}{% if card.news %}｜新聞 {{ card.news_source.name }}{% endif %}<br>
     抓取時間 {{ fetched_label }}（台北）｜{{ disclaimer }}
   </div>
 </div>

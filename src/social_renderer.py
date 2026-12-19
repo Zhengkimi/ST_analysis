@@ -210,7 +210,7 @@ def draft_caption(card: dict[str, Any]) -> str:
         parts.append(f"近 {card['spark_months']} 個月累計{trend} {_fmt(abs(s['return_pct']))}%，"
                      f"區間高點 {_fmt(s['high'])}、低點 {_fmt(s['low'])} {unit}。")
     if card["news"]:
-        parts.append(f"近 {card['news_days']} 日相關新聞 {len(card['news'])} 則，標題與出處見下方。")
+        parts.append(f"近 {card['news_days']} 日相關新聞或公告 {len(card['news'])} 則，標題與出處見下方。")
     else:
         parts.append(f"近 {card['news_days']} 日{NO_NEWS_PHRASE}。")
     text = "".join(parts)
@@ -229,9 +229,10 @@ def sources_block(card: dict[str, Any]) -> str:
         lines.append(f"・走勢：取得失敗（{card['spark_error']}）")
     if card["news"]:
         for n in card["news"]:
-            lines.append(f"・新聞：{n['publisher']}〈{n['title']}〉")
-    else:
-        lines.append(f"・新聞：近 {card['news_days']} 日查無相關新聞（{card['news_source']['name']}）")
+            label = "公告" if n.get("kind") == "重大訊息" else "新聞"
+            lines.append(f"・{label}：{n['publisher']}〈{n['title']}〉")
+    else:  # 寫出實際原因：查無結果與「沒有可用來源」不同
+        lines.append(f"・新聞：{card['news_error']}")
     tags = [f"#{card['symbol']}"] + ([f"#{card['name'].replace(' ', '')}"] if card["market"] == "TW" and card["name"] != card["symbol"] else [])
     tags.append("#台股" if card["market"] == "TW" else "#美股")
     lines += [" ".join(tags), DISCLAIMER]
@@ -246,7 +247,7 @@ def sources_links(card: dict[str, Any]) -> str:
     for n in card["news"]:
         lines.append(f"新聞：{n['publisher']}〈{n['title']}〉{n['url']}（發佈 {n['published_at']}）")
     if not card["news"]:
-        lines.append(f"新聞：查無（{card['news_source']['name']} {card['news_source']['url']}）")
+        lines.append(f"新聞：{card['news_error']}（{card['news_source']['name']} {card['news_source']['url']}）")
     return "\n".join(lines) + "\n"
 
 

@@ -242,8 +242,8 @@ uv run python -m src.social_renderer NVDA --caption "（約 100 字文案）"
 |---|---|---|
 | `get_quote(symbol, market=None)` | 最新報價（價格、昨收、漲跌幅、開高低、量、`as_of`） | 台股：TWSE MIS；美股：Yahoo Finance |
 | `get_history(symbol, start, end)` | 日 K（原始 OHLC + `adj_close`），區間含頭尾 | Yahoo Finance |
-| `get_stock_news(symbol, limit, days)` | 個股新聞（標題、摘要、發佈者、原文 URL、發佈時間） | 台股：Google News RSS；美股：Yahoo Finance |
-| `search_news(query, market, limit, days)` | 關鍵字新聞（大盤、產業） | Google News RSS |
+| `get_stock_news(symbol, limit, days)` | 個股新聞與公告（標題、摘要、發佈者、URL、發佈時間、`kind`） | 台股：證交所／櫃買中心每日重大訊息＋Yahoo Finance；美股：Yahoo Finance |
+| `search_news(query, market, limit, days)` | 關鍵字新聞（英文公司名或主題效果最好） | Yahoo Finance Search |
 | `run_backtest(symbols, weights, start, end, benchmark, initial_capital, rebalance, mode, contribution, dca_day)` | 組合回測：累計投入、期末市值、總報酬、CAGR、XIRR、年化波動、Sharpe、最大回撤、淨值曲線 | Yahoo Finance Adjusted Close |
 | `screen_market(category, top_n)`（`src.core.screener`） | 四類選股排行，附交易日、篩選條件與 warnings | 台股：TWSE／TPEx OpenAPI；美股：Yahoo Finance 篩選器 |
 
@@ -269,8 +269,10 @@ uv run python -m src.social_renderer NVDA --caption "（約 100 字文案）"
 |---|---|---|
 | TWSE／TPEx OpenAPI | 台股選股排行（每日收盤行情、已發行股數） | 官方公開資料，盤後更新；上市與上櫃的資料日期不同時會寫入 warnings。 |
 | TWSE MIS `getStockInfo.jsp` | 台股、加權／櫃買指數即時報價 | 證交所網站前端使用的 JSON 端點，**非正式公開 API**，格式可能變動。盤中快照偶爾沒有成交價（`z='-'`），這時直接回 error，不以委買賣價替代。 |
-| Yahoo Finance（yfinance） | 美股報價、美股排行、全部歷史日 K、美股新聞 | 非官方套件，可能遭限流。觀察到 Yahoo 偶有最新一筆為 NaN（例如 `^TWII` 2026-12-18），這類資料列會丟棄並記錄於 `meta.dropped_nan_rows`。**Yahoo 沒有櫃買指數歷史資料**，`get_history("TPEX")` 會回 error。 |
-| Google News RSS | 台股個股新聞、關鍵字新聞 | RSS 附帶的條款限定「個人、非商業的 feed reader 用途」。**圖卡與文案只引用新聞的媒體名稱與標題、不轉載內文，但公開發佈前仍需自行評估授權**，或改用其他新聞來源。連結為 Google 轉址 URL。結果中的論壇貼文（如 CMoney「股市爆料同學會」）與個股／ETF 資料頁會被濾除，筆數記於 `meta.filtered_non_news`。 |
+| Yahoo Finance（yfinance） | 美股報價、美股排行、全部歷史日 K、新聞、關鍵字搜尋 | 非官方套件，可能遭限流。觀察到 Yahoo 偶有最新一筆為 NaN（例如 `^TWII` 2026-12-18），這類資料列會丟棄並記錄於 `meta.dropped_nan_rows`。**Yahoo 沒有櫃買指數歷史資料**，`get_history("TPEX")` 會回 error。 |
+| 證交所／櫃買中心 OpenAPI 每日重大訊息 | 台股公司公告（`kind="重大訊息"`） | 官方開放資料（政府資料開放授權條款，可商用、需標示來源）。**只提供最新一日的公告**，不是 N 天內的完整紀錄；資料沒有單則網址，每則的 `url` 為 API 端點。 |
+| Yahoo Finance 新聞（台股） | 台股英文新聞（`kind="新聞"`） | 只有英文；常回傳同時標註多檔股票的綜合報導，台股只保留相關代號不超過 3 檔的報導（濾除筆數記於 `meta.filtered_multi_ticker`）。ETF（如 0050）與櫃買指數通常查無新聞。 |
+| ~~Google News RSS~~ | 已停用 | 條款限定「個人、非商業的 feed reader 用途」，不適合公開發佈的圖卡與推播，2026-12-19 起停用。論壇貼文與資料頁的過濾規則保留，改套用於 Yahoo 新聞。筆數記於 `meta.filtered_non_news`。 |
 | LINE Messaging API | 回覆與推播 | 推播（push）訊息會計入官方帳號方案的每月則數，訂閱者多時請留意方案額度；回覆（reply）不計入。 |
 | GitHub Actions 執行環境 | 每日更新 | 執行環境位於海外，**TWSE MIS 是否接受海外 IP 連線尚未實測**。若被擋，台股報價卡片會顯示「資料取得失敗」，其餘照常更新。 |
 
@@ -335,3 +337,11 @@ uv run python -m src.social_renderer NVDA --caption "（約 100 字文案）"
   - LINE：指令解析（含 8 種含糊輸入一律報錯）、簽章驗證、群組訊息不回覆、快報 token；回測指令的回覆數字與直接呼叫回測引擎的結果一致；推播給所有訂閱者。
   - 圖卡：PNG 尺寸、來源網址完整、模板不依賴外部資源、捏造數字被拒、四捨五入的真實數字可通過、櫃買指數無歷史資料時照常產圖並標示失敗、`card_id` 不能跳出輸出目錄。
   - 測試中的帳本使用記憶體版 Store（只存測試輸入的記帳紀錄，不含行情資料）；LINE 送出以紀錄用 client 取代，不會真的發訊息。
+
+### Phase 3 驗收修正：停用 Google News（2026-12-19）
+
+- 依驗收決定停用 Google News RSS（條款限定個人、非商業用途）。台股個股新聞改為「證交所／櫃買中心每日重大訊息（官方公告）＋ Yahoo Finance 英文新聞」，關鍵字搜尋改用 Yahoo Finance Search。
+- Yahoo 的台股新聞常是同時標註多檔股票的綜合報導（實測 2330 的 10 則中有 8 則是這類，例如 SpaceX、Anthropic），因此只保留相關代號不超過 3 檔的報導，濾除筆數揭露在 `meta.filtered_multi_ticker`。
+- 圖卡：官方公告標示「［公告］」、來源列為「公告」。沒有新聞來源（例如櫃買指數）時寫明原因，不再寫成「查無新聞」；頁尾只列出實際引用到的來源。
+- **新聞涵蓋率下降**（2026-12-19 重建 Dashboard 實測）：台股個股 20 檔中只有 8 檔有公告或新聞（之前幾乎都有），台股 ETF 20 檔全部查無；美股維持 27/34 檔。Dashboard 失敗項目因此從 7 項增加為 39 項，頁面如實標示。
+- 測試共 151 項（150 通過、1 項需 Google Sheets 憑證而略過）。新增重大訊息與交易所原始清單逐筆比對（上市、上櫃各一）、來源逾時如實回報等測試。
