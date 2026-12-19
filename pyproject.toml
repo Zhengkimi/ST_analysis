@@ -1,0 +1,31 @@
+[project]
+name = "st-analysis"
+version = "0.1.0"
+description = "台美股分析 MCP & Multi-Agent 系統（共用 src/core 核心邏輯）"
+authors = [
+    { name = "Cheng Li-Gang", email = "140932103+Zhengkimi@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "pydantic>=2.14.4",
+    "yfinance>=1.9.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "live: 會真實連線外部 API（Yahoo Finance、TWSE、Google News）的測試",
+]
+addopts = "-ra"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
