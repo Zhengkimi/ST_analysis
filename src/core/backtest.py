@@ -155,11 +155,12 @@ def run_backtest(
     if dropped:
         warnings.append(f"各標的交易日不一致，已捨棄 {dropped} 個非共同交易日（未補值）")
     for label, pf in frames.items():
+        name = label.replace("benchmark:", "基準 ")
         first = pf.df.index[0].date()
         if (first - start_d).days > 7:
-            warnings.append(f"{label} 最早資料日為 {first}，晚於要求起點 {start_d}，回測起點因此延後")
+            warnings.append(f"{name} 最早資料日為 {first}，晚於要求起點 {start_d}，回測起點因此延後")
         if pf.dropped_nan_rows:
-            warnings.append(f"{label} 有 {pf.dropped_nan_rows} 筆 Adj Close 為空值，已捨棄")
+            warnings.append(f"{name} 有 {pf.dropped_nan_rows} 筆 Adj Close 為空值，已捨棄")
     currencies = {pf.currency for pf in frames.values()}
     if len(currencies) > 1:
         warnings.append(f"標的與基準幣別不同 {sorted(c or '未知' for c in currencies)}，報酬皆以原幣計算，未做匯率換算")

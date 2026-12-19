@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>台美股每日儀表板｜ST_analysis</title>
+<link rel="icon" href="data:,">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@4.3.1/plotly.min.js"></script>
+<style>
+  /* 色彩角色：依 dataviz 參考調色盤；漲跌採台灣慣例（紅漲綠跌），一律搭配 ▲▼ 符號 */
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+    --up-text: #c62828; --down-text: #006c10;
+    --up-mark: #ec4647; --down-mark: #008a17;
+    --series-1: #257de0; --series-2: #f47230;
+    --critical: #dc3c3d; --warn-bg: #fff4e0; --warn-ink: #7a4a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+      --up-text: #eb6263; --down-text: #53c556;
+      --up-mark: #eb6263; --down-mark: #0aac23;
+      --series-1: #338ced; --series-2: #e76624;
+      --critical: #dc3c3d; --warn-bg: #2b2111; --warn-ink: #f2c46b;
+    }
+  }
+  body { background: var(--page); color: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .ink-2 { color: var(--ink-2); }
+  .up { color: var(--up-text); } .down { color: var(--down-text); }
+  .src a, a.link { text-decoration: underline; text-underline-offset: 2px; }
+  .chip { border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; font-size: 14px; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+  .err { border-left: 4px solid var(--critical); }
+  .notice { background: var(--warn-bg); color: var(--warn-ink); }
+  table.data { font-variant-numeric: tabular-nums; }
+  table.data th, table.data td { padding: 4px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+  table.data th:first-child, table.data td:first-child { text-align: left; }
+</style>
+</head>
+<body class="min-h-screen">
+<main class="max-w-6xl mx-auto px-4 py-6 space-y-8">
+  <header class="space-y-1">
+    <h1 class="text-2xl font-bold">台美股每日儀表板</h1>
+    <p id="meta" class="text-sm ink-2">載入中…</p>
+    <div id="notice" class="hidden notice rounded-lg px-4 py-2 text-sm"></div>
+  </header>
+
+  <section aria-labelledby="h-market" class="space-y-3">
+    <h2 id="h-market" class="text-lg font-semibold">大盤</h2>
+    <div id="market" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+  </section>
+
+  <section aria-labelledby="h-stock" class="space-y-3">
+    <h2 id="h-stock" class="text-lg font-semibold">個股</h2>
+    <div id="stock-tabs" class="flex flex-wrap gap-2" role="toolbar" aria-label="選擇個股"></div>
+    <div id="stock-panel" class="card p-4 space-y-4"></div>
+  </section>
+
+  <section aria-labelledby="h-bt" class="space-y-3">
+    <h2 id="h-bt" class="text-lg font-semibold">投組回測</h2>
+    <div id="portfolios" class="space-y-4"></div>
+  </section>
+
+  <footer class="text-xs ink-2 space-y-1 border-t pt-4" style="border-color: var(--border)">
+    <p>資料來源：臺灣證券交易所 MIS（台股報價）、Yahoo Finance（美股報價、歷史股價、美股新聞）、Google News（台股新聞）。每項數據旁皆附原始連結與抓取時間；抓取失敗的項目會直接標示，不以推估值代替。</p>
+    <p>回測使用還原股價（Adjusted Close），未計交易成本與稅負。本頁僅為資訊整理，非投資建議。</p>
+    <p id="sources"></p>
+  </footer>
+</main>
+
+<script>
+"use strict";
+const TZ = "Asia/Taipei";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : "#");
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const fmt = (n, d = 2) => (n == null ? "—" : Number(n).toLocaleString("zh-TW", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const pct = (x, d = 2) => (x == null ? "—" : `${(x * 100).toFixed(d)}%`);
+const time = (iso) => (iso ? new Date(iso).toLocaleString("zh-TW", { timeZone: TZ, hour12: false }) : "—");
+
+function srcLine(env, extra = "") {
+  return `<p class="src text-xs ink-2">來源：<a href="${esc(safeUrl(env.source_url))}" target="_blank" rel="noopener">${esc(env.source_name)}</a>｜抓取 ${esc(time(env.fetched_at))}${extra}</p>`;
+}
+function errorBox(title, env) {
+  return `<div class="card err p-3 space-y-1"><p class="font-medium">${esc(title)}</p>
+    <p class="text-sm" style="color: var(--critical)">⚠ 資料取得失敗：${esc(env.error)}</p>${srcLine(env)}</div>`;
+}
+function changeHtml(d, big = false) {
+  if (d.change == null) return `<span class="ink-2">漲跌 —</span>`;
+  const up = d.change > 0, flat = d.change === 0;
+  const cls = flat ? "ink-2" : up ? "up" : "down";
+  const arrow = flat ? "－" : up ? "▲" : "▼";
+  return `<span class="${cls} ${big ? "text-base" : "text-sm"} font-medium">${arrow} ${fmt(Math.abs(d.change))}（${d.change_pct > 0 ? "+" : ""}${fmt(d.change_pct)}%）</span>`;
+}
+
+function plotLayout(extra) {
+  const ink2 = css("--ink-2"), grid = css("--grid"), axis = css("--axis");
+  const ax = { gridcolor: grid, linecolor: axis, zerolinecolor: grid, tickfont: { color: ink2, size: 11 } };
+  return Object.assign({
+    paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+    font: { family: "system-ui, -apple-system, 'Segoe UI', 'PingFang TC', sans-serif", color: css("--ink") },
+    margin: { l: 56, r: 16, t: 8, b: 32 }, showlegend: false,
+    xaxis: Object.assign({}, ax), yaxis: Object.assign({}, ax),
+    hoverlabel: { bgcolor: css("--surface"), bordercolor: axis, font: { color: css("--ink") } },
+  }, extra(ax));
+}
+const plotConfig = { responsive: true, displaylogo: false, displayModeBar: false };
+
+// ---------- 大盤 ----------
+function renderMarket(snap) {
+  const syms = snap.data.config.market;
+  $("market").innerHTML = snap.data.market.map((env, i) => {
+    if (env.status !== "ok") return errorBox(syms[i], env);
+    const d = env.data;
+    return `<div class="card p-3 space-y-1">
+      <p class="text-sm ink-2">${esc(d.name || d.symbol)}</p>
+      <p class="text-xl font-semibold">${fmt(d.price)}</p>
+      <p>${changeHtml(d)}</p>
+      <p class="text-xs ink-2">市場時間 ${esc(d.as_of && d.as_of.includes("T") ? time(d.as_of) : d.as_of)}</p>
+      ${srcLine(env)}</div>`;
+  }).join("");
+}
+
+// ---------- 個股 ----------
+let currentStock = 0;
+function renderStockTabs(snap) {
+  $("stock-tabs").innerHTML = snap.data.stocks.map((s, i) => {
+    const q = s.quote.status === "ok" ? s.quote.data : null;
+    const label = q && q.name ? `${q.name} ${s.symbol}` : s.symbol;
+    return `<button class="chip" data-i="${i}" aria-pressed="${i === currentStock}">${esc(label)}</button>`;
+  }).join("");
+  $("stock-tabs").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    currentStock = Number(b.dataset.i); renderStockTabs(snap); renderStock(snap);
+  }));
+}
+
+function missingWeekdays(dates) {
+  // 非交易日（週末＋休市日）從 X 軸移除，避免 K 線出現空隙
+  const have = new Set(dates), out = [];
+  const d = new Date(dates[0] + "T00:00:00Z"), end = new Date(dates[dates.length - 1] + "T00:00:00Z");
+  for (; d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    const s = d.toISOString().slice(0, 10);
+    if (!have.has(s)) out.push(s);
+  }
+  return out;
+}
+
+function renderStock(snap) {
+  const s = snap.data.stocks[currentStock];
+  const panel = $("stock-panel");
+  let html = "";
+
+  // 報價
+  if (s.quote.status === "ok") {
+    const d = s.quote.data;
+    html += `<div class="flex flex-wrap items-end gap-x-4 gap-y-1">
+      <p class="text-lg font-semibold">${esc(d.name || "")} <span class="ink-2">${esc(d.symbol)}</span></p>
+      <p class="text-2xl font-semibold">${fmt(d.price)} <span class="text-sm ink-2">${esc(d.currency || "")}</span></p>
+      <p>${changeHtml(d, true)}</p>
+      <p class="text-xs ink-2">開 ${fmt(d.open)}｜高 ${fmt(d.high)}｜低 ${fmt(d.low)}｜量 ${fmt(d.volume, 0)} ${esc(d.volume_unit || "")}｜市場時間 ${esc(d.as_of && d.as_of.includes("T") ? time(d.as_of) : d.as_of)}</p>
+    </div>${srcLine(s.quote)}`;
+  } else {
+    html += errorBox(`${s.symbol} 報價`, s.quote);
+  }
+
+  // K 線
+  html += `<div><h3 class="text-sm font-medium mb-1">日 K 線（原始價格，未還原除權息）</h3>`;
+  html += s.history.status === "ok"
+    ? `<div id="kline" style="height: 420px"></div>${srcLine(s.history, `｜區間 ${esc(s.history.data.first_date)} ~ ${esc(s.history.data.last_date)}`)}
+       <details class="text-sm mt-2"><summary class="cursor-pointer ink-2">資料表（近 20 個交易日）</summary><div id="kline-table" class="overflow-x-auto"></div></details>`
+    : errorBox(`${s.symbol} 歷史股價`, s.history);
+  html += `</div>`;
+
+  // 新聞
+  html += `<div><h3 class="text-sm font-medium mb-1">近期新聞</h3>`;
+  if (s.news.status === "ok") {
+    html += `<ul class="space-y-2">${s.news.data.items.map((it) => `
+      <li class="text-sm"><a class="link" href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener">${esc(it.title)}</a>
+        <span class="block text-xs ink-2">${esc(it.publisher || "")}｜${esc(time(it.published_at))}</span></li>`).join("")}</ul>${srcLine(s.news)}`;
+  } else {
+    html += errorBox(`${s.symbol} 新聞`, s.news);
+  }
+  html += `</div>`;
+  panel.innerHTML = html;
+
+  if (s.history.status === "ok") drawKline(s.history.data);
+}
+
+function drawKline(h) {
+  const r = h.rows, x = r.map((p) => p.date);
+  const up = css("--up-mark"), down = css("--down-mark");
+  const candle = {
+    type: "candlestick", x, open: r.map((p) => p.open), high: r.map((p) => p.high), low: r.map((p) => p.low), close: r.map((p) => p.close),
+    increasing: { line: { color: up, width: 1 }, fillcolor: up }, decreasing: { line: { color: down, width: 1 }, fillcolor: down },
+    name: "K 線", yaxis: "y",
+  };
+  const vol = {
+    type: "bar", x, y: r.map((p) => p.volume), yaxis: "y2", name: "成交量",
+    marker: { color: r.map((p, i) => (i > 0 && p.close < r[i - 1].close ? down : up)), opacity: 0.55 },
+    hovertemplate: "%{x}<br>成交量 %{y:,}<extra></extra>",
+  };
+  const layout = plotLayout((ax) => ({
+    xaxis: Object.assign({}, ax, { rangeslider: { visible: false }, rangebreaks: [{ values: missingWeekdays(x) }], showspikes: true, spikemode: "across", spikethickness: 1, spikecolor: css("--axis") }),
+    yaxis: Object.assign({}, ax, { domain: [0.3, 1], title: { text: `價格（${h.currency || ""}）`, font: { size: 11, color: css("--ink-2") } } }),
+    yaxis2: Object.assign({}, ax, { domain: [0, 0.22], title: { text: "成交量（股）", font: { size: 11, color: css("--ink-2") } } }),
+    hovermode: "x",
+  }));
+  Plotly.newPlot("kline", [candle, vol], layout, plotConfig);
+
+  const last = r.slice(-20).reverse();
+  $("kline-table").innerHTML = `<table class="data w-full text-xs"><thead><tr><th>日期</th><th>開</th><th>高</th><th>低</th><th>收</th><th>還原收盤</th><th>成交量</th></tr></thead><tbody>${
+    last.map((p) => `<tr><td>${esc(p.date)}</td><td>${fmt(p.open)}</td><td>${fmt(p.high)}</td><td>${fmt(p.low)}</td><td>${fmt(p.close)}</td><td>${fmt(p.adj_close)}</td><td>${fmt(p.volume, 0)}</td></tr>`).join("")}</tbody></table>`;
+}
+
+// ---------- 投組回測 ----------
+const RB = { none: "買進持有", monthly: "每月再平衡", quarterly: "每季再平衡", yearly: "每年再平衡" };
+function renderPortfolios(snap) {
+  const box = $("portfolios");
+  box.innerHTML = snap.data.portfolios.map((p, i) => {
+    if (p.result.status !== "ok") return errorBox(p.name, p.result);
+    const d = p.result.data, pm = d.portfolio.metrics, bm = d.benchmark.metrics;
+    const rows = [["總報酬", pct(pm.total_return), pct(bm.total_return)], ["年化報酬（CAGR）", pct(pm.cagr), pct(bm.cagr)],
+      ["年化波動", pct(pm.annual_volatility), pct(bm.annual_volatility)], ["Sharpe（rf=0）", fmt(pm.sharpe), fmt(bm.sharpe)],
+      ["最大回撤", pct(pm.max_drawdown), pct(bm.max_drawdown)], ["期末淨值", fmt(d.portfolio.final_value, 0), fmt(d.benchmark.final_value, 0)]];
+    const weights = d.assets.map((a) => `${esc(a.symbol)} ${(a.weight * 100).toFixed(0)}%`).join("、");
+    return `<article class="card p-4 space-y-3">
+      <div><h3 class="font-semibold">${esc(p.name)}</h3>
+        <p class="text-sm ink-2">${weights}｜${esc(RB[d.rebalance] || d.rebalance)}｜基準 ${esc(d.benchmark.symbol)}｜還原股價（Adjusted Close）｜實際區間 ${esc(d.period.actual_start)} ~ ${esc(d.period.actual_end)}（${d.period.trading_days} 個交易日）</p></div>
+      <div class="flex gap-4 text-sm" aria-hidden="true">
+        <span><span style="display:inline-block;width:16px;height:2px;background:var(--series-1);vertical-align:middle"></span> 投資組合</span>
+        <span><span style="display:inline-block;width:16px;height:2px;background:var(--series-2);vertical-align:middle"></span> 基準 ${esc(d.benchmark.symbol)}</span>
+      </div>
+      <div id="bt-${i}" style="height: 340px"></div>
+      <div class="grid md:grid-cols-2 gap-4">
+        <table class="data text-sm"><thead><tr><th>指標</th><th>投資組合</th><th>基準 ${esc(d.benchmark.symbol)}</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("")}</tbody></table>
+        <div class="text-xs ink-2 space-y-2">
+          ${d.warnings.length ? `<div><p class="font-medium" style="color: var(--ink)">⚠ 注意事項</p><ul class="list-disc pl-4">${d.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
+          <div><p class="font-medium" style="color: var(--ink)">回測假設</p><ul class="list-disc pl-4">${d.assumptions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>
+        </div>
+      </div>
+      <details class="text-sm"><summary class="cursor-pointer ink-2">淨值資料表（每月月底）</summary><div class="overflow-x-auto">${monthlyTable(d)}</div></details>
+      ${srcLine(p.result, `｜各標的來源：${d.assets.map((a) => `<a href="${esc(safeUrl(a.source_url))}" target="_blank" rel="noopener">${esc(a.yahoo_symbol)}</a>`).join("、")}`)}
+    </article>`;
+  }).join("");
+  snap.data.portfolios.forEach((p, i) => { if (p.result.status === "ok") drawEquity(`bt-${i}`, p.result.data); });
+}
+
+function monthlyTable(d) {
+  const byMonth = new Map();
+  d.equity_curve.forEach((pt) => byMonth.set(pt.date.slice(0, 7), pt));
+  const rows = [...byMonth.values()].reverse();
+  return `<table class="data w-full text-xs"><thead><tr><th>日期</th><th>投資組合</th><th>基準 ${esc(d.benchmark.symbol)}</th></tr></thead><tbody>${
+    rows.map((pt) => `<tr><td>${esc(pt.date)}</td><td>${fmt(pt.portfolio, 0)}</td><td>${fmt(pt.benchmark, 0)}</td></tr>`).join("")}</tbody></table>`;
+}
+
+function drawEquity(id, d) {
+  const x = d.equity_curve.map((p) => p.date);
+  const s1 = css("--series-1"), s2 = css("--series-2");
+  const lastX = x[x.length - 1];
+  const port = { type: "scatter", mode: "lines", x, y: d.equity_curve.map((p) => p.portfolio), name: "投資組合", line: { color: s1, width: 2 },
+    hovertemplate: "投資組合 %{y:,.0f}<extra></extra>" };
+  const bench = { type: "scatter", mode: "lines", x, y: d.equity_curve.map((p) => p.benchmark), name: `基準 ${d.benchmark.symbol}`, line: { color: s2, width: 2 },
+    hovertemplate: `基準 ${esc(d.benchmark.symbol)} %{y:,.0f}<extra></extra>` };
+  const label = (text, y) => ({ x: lastX, y, text, xanchor: "left", yanchor: "middle", showarrow: false, xshift: 6, font: { size: 11, color: css("--ink") },
+    bgcolor: "rgba(0,0,0,0)", borderpad: 0, captureevents: false });
+  const layout = plotLayout((ax) => ({
+    margin: { l: 84, r: 96, t: 8, b: 32 },
+    // 固定 X 軸於首末交易日：避免末端標示被 autorange 納入而拉出空白區間
+    xaxis: Object.assign({}, ax, { range: [x[0], lastX], autorange: false, showspikes: true, spikemode: "across", spikethickness: 1, spikecolor: css("--axis") }),
+    yaxis: Object.assign({}, ax, { tickformat: ",.0f", title: { text: "淨值（原幣）", font: { size: 11, color: css("--ink-2") } } }),
+    hovermode: "x unified",
+    annotations: [label("投資組合", d.portfolio.final_value), label(`基準 ${d.benchmark.symbol}`, d.benchmark.final_value)],
+  }));
+  Plotly.newPlot(id, [port, bench], layout, plotConfig);
+}
+
+// ---------- 啟動 ----------
+let SNAP = null;
+function renderAll() {
+  const snap = SNAP;
+  $("meta").textContent = `資料更新時間：${time(snap.fetched_at)}（台北時間）`;
+  const m = snap.meta || {};
+  if (m.error_count) {
+    $("notice").textContent = `⚠ 本次有 ${m.error_count} 項資料取得失敗（成功 ${m.ok_count} 項），失敗項目已直接標示，未以推估值代替。`;
+    $("notice").classList.remove("hidden");
+  }
+  renderMarket(snap);
+  renderStockTabs(snap);
+  renderStock(snap);
+  renderPortfolios(snap);
+  $("sources").innerHTML = "本次使用的資料端點：" + (m.sources || []).length + " 個（各卡片下方可點擊原始連結）";
+}
+
+fetch("data.json", { cache: "no-store" })
+  .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+  .then((snap) => {
+    if (snap.status !== "ok") {
+      $("meta").textContent = `資料快照失敗：${snap.error}`;
+      return;
+    }
+    SNAP = snap;
+    renderAll();
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderAll);
+  })
+  .catch((e) => { $("meta").textContent = `無法載入 data.json：${e.message}`; });
+</script>
+</body>
+</html>

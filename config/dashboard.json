@@ -1,0 +1,24 @@
+{
+  "_comment": "Dashboard 設定：自選股與投組權重是使用者的選擇（非資料），所有數字皆於執行時即時抓取。請依需求修改。",
+  "market": ["TAIEX", "TPEX", "^GSPC", "^IXIC", "^DJI", "^SOX"],
+  "watchlist": ["2330", "2454", "2317", "AAPL", "NVDA", "MSFT"],
+  "history_days": 180,
+  "news_per_stock": 3,
+  "news_days": 7,
+  "portfolios": [
+    {
+      "name": "台股範例組合（請自行修改）",
+      "symbols": ["2330", "2454", "2317"],
+      "weights": [0.5, 0.3, 0.2],
+      "years": 3,
+      "rebalance": "quarterly"
+    },
+    {
+      "name": "美股範例組合（請自行修改）",
+      "symbols": ["AAPL", "NVDA", "MSFT"],
+      "weights": null,
+      "years": 3,
+      "rebalance": "quarterly"
+    }
+  ]
+}

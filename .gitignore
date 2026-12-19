@@ -25,3 +25,6 @@ service_account*.json
 # Generated artifacts
 output/
 *.log
+
+# Claude Code 本機設定
+.claude/settings.local.json

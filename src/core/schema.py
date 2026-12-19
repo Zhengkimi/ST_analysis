@@ -130,3 +130,34 @@ def fail(
 
 def from_source_error(exc: SourceError, **meta: Any) -> dict[str, Any]:
     return fail(exc.message, exc.source_name, exc.source_url, **meta)
+
+
+def aggregate(label: str, data: Any, parts: list[dict[str, Any]], **meta: Any) -> dict[str, Any]:
+    """多來源彙整：data 內保留每個子 envelope（各自帶溯源），外層列出全部來源。
+
+    - 全部子項失敗 → error（不輸出空殼彙整）。
+    - 部分失敗 → ok，但 meta.error_count > 0，失敗項目仍以 error envelope 原樣保留在 data 中。
+    """
+    if not parts:
+        raise ValueError("aggregate 至少需要一個子 envelope")
+    oks = [p for p in parts if p["status"] == "ok"]
+    sources: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for p in parts:
+        if p["source_url"] not in seen:
+            seen.add(p["source_url"])
+            sources.append({"name": p["source_name"], "url": p["source_url"]})
+    counts = {"ok_count": len(oks), "error_count": len(parts) - len(oks)}
+    if not oks:
+        return fail(
+            f"{label}：全部 {len(parts)} 項資料來源皆失敗",
+            f"彙整：{label}", parts[0]["source_url"], sources=sources, **counts, **meta,
+        )
+    names = "、".join(dict.fromkeys(p["source_name"] for p in oks))
+    return ok(
+        data,
+        f"彙整：{names}",
+        oks[0]["source_url"],
+        max(p["fetched_at"] for p in parts),
+        sources=sources, **counts, **meta,
+    )

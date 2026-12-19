@@ -23,8 +23,8 @@
 
 ## 專案進度
 
-- [x] **Phase 1** — `uv` 專案初始化、`src/core/`（Schema、報價、新聞、還原股價回測）、pytest 真實連線驗證（65 項測試通過）
-- [ ] **Phase 2** — `src/mcp_server.py`、`.claude/agents/` 四個角色檔、`docs/` Dashboard、GitHub Actions
+- [x] **Phase 1** — `uv` 專案初始化、`src/core/`（Schema、報價、新聞、還原股價回測）、pytest 真實連線驗證
+- [x] **Phase 2** — `src/mcp_server.py`、`.claude/agents/` 四個角色檔、`docs/` Dashboard、GitHub Actions（全套 87 項測試通過）
 - [ ] **Phase 3** — `src/social_renderer.py`（IG/Threads 圖卡）、`src/line_bot.py`（Google Sheets + Cloud Run Dockerfile）
 
 詳細變更請見 `git log`。
@@ -37,9 +37,13 @@
 
 ```bash
 uv sync                                # 安裝依賴
-uv run pytest                          # 全部測試（含真實連線，約 20 秒）
-uv run pytest -m "not live"            # 只跑離線測試（Schema、代號解析）
+uv run pytest                          # 全部測試（含真實連線與瀏覽器渲染，約 1 分鐘）
+uv run pytest -m "not live"            # 只跑離線測試（CI 使用）
+uv run python -m src.build_dashboard   # 重新產生 docs/data.json
+uv run python -m http.server -d docs 8000   # 本機預覽 Dashboard：http://localhost:8000
 ```
+
+瀏覽器渲染測試需要 Playwright 的瀏覽器：執行 `uv run playwright install chromium`，或加上 `PW_CHANNEL=chrome` 改用系統已安裝的 Google Chrome。
 
 在程式中使用：
 
@@ -60,17 +64,66 @@ run_backtest(["2330", "2454"], weights=[0.6, 0.4], start="2024-01-01", end="2024
 ```
 ST_analysis/
 ├── pyproject.toml          # uv 專案設定（app 模式，不打包）
+├── .mcp.json               # 註冊 MCP Server "st-analysis"（Claude Code 自動載入）
+├── .claude/agents/         # 四個子代理：data_quant / news_analyst / dashboard_deployer / social_editor
+├── .github/workflows/
+│   └── update_dashboard.yml  # 平日每天兩次更新 docs/data.json
+├── config/
+│   └── dashboard.json      # 大盤清單、自選股、投組權重（使用者設定，不是資料）
+├── docs/                   # GitHub Pages
+│   ├── index.html          # 純靜態：Tailwind CDN + Plotly CDN
+│   └── data.json           # 由 build_dashboard 產生，禁止手動編輯
 ├── src/
+│   ├── mcp_server.py       # MCP Server（stdio）
+│   ├── build_dashboard.py  # 產生 data.json 的 CLI
 │   └── core/               # 共用核心：所有資料抓取、回測（Phase 3 起含 Google Sheets）
-│       ├── schema.py       # 防幻覺 Envelope：ok() / fail()
+│       ├── schema.py       # 防幻覺 Envelope：ok() / fail() / aggregate()
 │       ├── http.py         # 共用 HTTP（逾時、UA、有限重試）
 │       ├── symbols.py      # 台美股代號解析
 │       ├── quotes.py       # 即時報價
 │       ├── history.py      # 歷史日 K + Adjusted Close
-│       ├── news.py         # 新聞
-│       └── backtest.py     # 投資組合回測
+│       ├── news.py         # 新聞（含非新聞內容過濾）
+│       ├── backtest.py     # 投資組合回測
+│       └── dashboard.py    # Dashboard 快照彙整
 └── tests/                  # pytest；標記 live 的測試會真實連線
 ```
+
+---
+
+## MCP Server 與子代理
+
+`.mcp.json` 把 `src/mcp_server.py` 註冊為 `st-analysis`。在本專案目錄開啟 Claude Code 時，會詢問是否啟用這個專案層級的 MCP Server，同意後即可使用。
+
+| Tool | 說明 | 唯讀 |
+|---|---|---|
+| `get_quote` | 最新報價 | ✅ |
+| `get_market_overview` | 多個指數報價（預設取 `config/dashboard.json` 的 market 清單） | ✅ |
+| `get_history` | 日 K，預設只回最後 120 筆（`meta.rows_total` 註明總筆數） | ✅ |
+| `get_stock_news` / `search_news` | 新聞，已濾除論壇貼文與資料頁 | ✅ |
+| `run_backtest` | 回測；預設省略逐日淨值曲線以節省篇幅 | ✅ |
+| `build_dashboard_snapshot` | 重新抓取並寫入 `docs/data.json` | ✍️ 寫檔 |
+
+| 子代理 | 職責 | 可用工具 |
+|---|---|---|
+| `data-quant` | 報價、K 線、回測；每個數字附來源，回測必附實際區間與基準 | quote / overview / history / backtest |
+| `news-analyst` | 把漲跌對應到實際新聞；找不到就寫「無明確新聞原因」 | news / quote |
+| `dashboard-deployer` | 產生與檢查 data.json、排查 Actions；禁止手改數字 | build_dashboard_snapshot、Read、Bash |
+| `social-editor` | 約 100 字社群短評；數字照抄、原因必附新聞出處、附免責聲明 | quote / news |
+
+---
+
+## Dashboard 與 GitHub Pages
+
+- **內容**：大盤卡片、自選股報價＋日 K 線（含成交量）＋近期新聞、投組回測（組合 vs 基準淨值曲線、績效指標、假設與注意事項）。
+- **溯源**：每張卡片下方都有來源連結與抓取時間；失敗項目顯示紅框「資料取得失敗」與原因，頁首會統計失敗數。
+- **圖表規範**：漲跌採台灣慣例紅漲綠跌，並一律加上 ▲▼ 符號，不只靠顏色辨識；K 線與成交量分成上下兩個面板，不用雙 Y 軸；支援深色模式；K 線與回測都附資料表檢視。
+- **更新排程**（`.github/workflows/update_dashboard.yml`）：週一至週五 UTC 05:40（台北 13:40，台股收盤後）與 UTC 21:30（美股收盤後），也可在 Actions 頁面手動執行。全部來源失敗時不覆寫舊檔。
+
+**啟用步驟**（推送到 GitHub 後由你操作）：
+
+1. Settings → Pages → Source 選「Deploy from a branch」，Branch 選 `main`、資料夾選 `/docs`。
+2. Settings → Actions → General → Workflow permissions 選「Read and write permissions」，讓 workflow 能提交 data.json。
+3. 到 Actions 頁面手動執行一次「Update Dashboard」確認正常。
 
 ---
 
@@ -119,7 +172,8 @@ ST_analysis/
 |---|---|---|
 | TWSE MIS `getStockInfo.jsp` | 台股、加權／櫃買指數即時報價 | 證交所網站前端使用的 JSON 端點，**非正式公開 API**，格式可能變動。盤中快照偶爾沒有成交價（`z='-'`），這時直接回 error，不以委買賣價替代。 |
 | Yahoo Finance（yfinance） | 美股報價、全部歷史日 K、美股新聞 | 非官方套件，可能遭限流。觀察到 Yahoo 偶有最新一筆為 NaN（例如 `^TWII` 2026-12-18），這類資料列會丟棄並記錄於 `meta.dropped_nan_rows`。**Yahoo 沒有櫃買指數歷史資料**，`get_history("TPEX")` 會回 error。 |
-| Google News RSS | 台股個股新聞、關鍵字新聞 | RSS 附帶的條款限定「個人、非商業的 feed reader 用途」。**Phase 3 若要把新聞內容用於公開發佈的 IG/Threads 圖卡，需先評估授權**，或改用其他新聞來源。連結為 Google 轉址 URL。 |
+| Google News RSS | 台股個股新聞、關鍵字新聞 | RSS 附帶的條款限定「個人、非商業的 feed reader 用途」。**Phase 3 若要把新聞內容用於公開發佈的 IG/Threads 圖卡，需先評估授權**，或改用其他新聞來源。連結為 Google 轉址 URL。結果中的論壇貼文（如 CMoney「股市爆料同學會」）與個股／ETF 資料頁會被濾除，筆數記於 `meta.filtered_non_news`。 |
+| GitHub Actions 執行環境 | 每日更新 | 執行環境位於海外，**TWSE MIS 是否接受海外 IP 連線尚未實測**。若被擋，台股報價卡片會顯示「資料取得失敗」，其餘照常更新。 |
 
 ---
 
@@ -133,3 +187,19 @@ ST_analysis/
   - 回測以獨立算法交叉驗算：單一標的報酬 = 還原股價首末比；每月再平衡以「持股股數」逐日模擬，與向量化實作比對；最大回撤由淨值曲線逐點重算。
   - 以 2330（季配息）驗證回測報酬等於還原股價報酬、且大於原始收盤價報酬，證明確實使用 Adj Close。
   - 以不可路由位址模擬來源逾時，確認回傳 error 且不夾帶任何資料。
+
+### Phase 1 驗收修正（2026-12-19）
+
+- 新聞過濾：Google News 結果中的論壇貼文與資料頁不是報導，不可作為漲跌原因。以 2026-12-19 實測標題歸納規則，例如「台股 加權指數」一次濾掉 16 則論壇貼文。
+
+### Phase 2（2026-12-19）
+
+- `src/mcp_server.py`：採 MCP Python SDK 2.4（`MCPServer`，即 1.x 的 FastMCP），提供 7 個 tools，並以 `.mcp.json` 註冊。
+- `.claude/agents/`：四個子代理角色檔，各自限定可用工具並寫明溯源與防幻覺規則。
+- `src/core/dashboard.py` ＋ `src/build_dashboard.py`：彙整快照（`schema.aggregate`），每個子項保留自己的溯源；全部失敗時不覆寫舊檔。
+- `docs/index.html`：Tailwind 4.3.5 ＋ Plotly 4.3.1（CDN 鎖定版本）。外部標題一律 HTML 跳脫後才插入頁面，連結只接受 http(s)。
+- `.github/workflows/update_dashboard.yml`：checkout v7、setup-uv v10；先跑離線測試，再產生並提交 data.json。
+- 測試共 87 項（新增 17 項）：
+  - MCP：同行程與真實 stdio 兩種連線。
+  - Dashboard：每個子項都是合法 envelope；失敗項目原樣保留；全部失敗時不覆寫。
+  - 瀏覽器渲染：以 Playwright 實際載入頁面，確認零 JS 錯誤、圖表繪出、失敗項目顯示錯誤卡片。

@@ -1,0 +1,48 @@
+name: Update Dashboard
+
+on:
+  schedule:
+    # GitHub cron 使用 UTC；排程可能延遲數分鐘到數十分鐘
+    - cron: "40 5 * * 1-5"   # 台北 13:40，台股收盤後
+    - cron: "30 21 * * 1-5"  # 美東 16:30（冬令）/ 17:30（夏令），美股收盤後
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-dashboard
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Offline tests (schema / symbols / filters)
+        run: uv run pytest -m "not live" -q
+
+      - name: Build docs/data.json
+        # 全部來源失敗時 exit 1 且不覆寫舊檔；部分失敗會在 log 列出 [error] 並照常寫入
+        run: uv run python -m src.build_dashboard
+
+      - name: Commit data.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data.json
+          if git diff --cached --quiet; then
+            echo "data.json 無變更"
+            exit 0
+          fi
+          git commit -m "chore(dashboard): update data.json"
+          git push
