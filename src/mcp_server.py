@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import anyio
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:  # 允許以檔案路徑直接執行
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -22,6 +24,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp_types import ToolAnnotations  # noqa: E402
 
 from src import core  # noqa: E402
+from src import social_renderer as social  # noqa: E402
 from src.core import dashboard  # noqa: E402
 from src.core.screener import screen_market as core_screen_market  # noqa: E402
 
@@ -34,7 +37,7 @@ INSTRUCTIONS = """台美股分析工具。鐵律：
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-mcp = MCPServer(name="st-analysis", instructions=INSTRUCTIONS, version="0.3.0")
+mcp = MCPServer(name="st-analysis", instructions=INSTRUCTIONS, version="0.4.0")
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
@@ -141,6 +144,35 @@ def build_dashboard_snapshot(write: bool = True) -> dict[str, Any]:
         "universe_size": len(files),
         "written_to": written,
     }
+
+
+@mcp.tool(annotations=READ_ONLY)
+def prepare_social_card(symbol: str) -> dict[str, Any]:
+    """社群圖卡第 1 步：抓取報價、近 3 個月收盤價與近 3 日新聞，存成圖卡資料並回傳 card_id。
+    撰寫文案時只能使用這裡回傳的數字與新聞；news 為空時文案必須寫「無明確新聞原因」。
+    回傳的 spark 只含統計值（高低點、區間報酬），逐日序列留在檔案中。"""
+    env = social.prepare_card(symbol)
+    if env["status"] == "ok" and env["data"].get("spark"):
+        s = env["data"]["spark"]
+        env["data"]["spark"] = {k: v for k, v in s.items() if k not in ("dates", "closes")} | {
+            "start_date": s["dates"][0], "end_date": s["dates"][-1], "points": len(s["dates"])}
+    if env["status"] == "ok":
+        env["data"]["caption_rules"] = {
+            "length": f"{social.CAPTION_MIN}～{social.CAPTION_MAX} 字（不含來源，來源由程式自動附加）",
+            "numbers": "每個數字都必須是本次資料的數值（可四捨五入）或新聞標題中的數字，否則拒絕產圖",
+            "no_news": f"news 為空時必須寫「{social.NO_NEWS_PHRASE}」",
+            "banned": social.BANNED,
+            "draft": social.draft_caption(social.load_card(env["data"]["card_id"])),
+        }
+    return env
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False))
+async def render_social_card(card_id: str, caption: str | None = None) -> dict[str, Any]:
+    """社群圖卡第 2 步：檢查文案並渲染 1080×1350 PNG（output/social/<card_id>/card.png）與 caption.txt。
+    文案未通過檢查（數字對不上、缺「無明確新聞原因」、含投資建議、長度不符）時不產圖，並回傳 problems。
+    caption 省略時使用只陳述事實的草稿。"""
+    return await anyio.to_thread.run_sync(social.render_card, card_id, caption)
 
 
 def main() -> None:

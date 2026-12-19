@@ -7,16 +7,23 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.168.3",
+    "google-auth>=2.63.7",
+    "gspread>=6.2.1",
     "httpx>=0.29.0",
+    "jinja2>=3.1.6",
     "mcp>=2.4.0",
     "numpy>=2.5.5",
     "pandas>=3.1.2",
     "pydantic>=2.14.4",
+    "uvicorn[standard]>=0.58.0",
     "yfinance>=1.9.0",
 ]
 
 [tool.uv]
 package = false
+# 本機預設安裝全部；Cloud Run 映像檔只裝主要依賴（uv sync --no-default-groups）
+default-groups = ["dev", "social"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -28,6 +35,8 @@ addopts = "-ra"
 
 [dependency-groups]
 dev = [
-    "playwright>=1.66.1",
     "pytest>=9.2.0",
+]
+social = [
+    "playwright>=1.66.1",
 ]

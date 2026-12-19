@@ -15,7 +15,9 @@ EXPECTED_TOOLS = {
     "screen_market",
     "get_quote", "get_market_overview", "get_history", "get_stock_news",
     "search_news", "run_backtest", "build_dashboard_snapshot",
+    "prepare_social_card", "render_social_card",
 }
+WRITE_TOOLS = {"build_dashboard_snapshot", "render_social_card"}
 
 
 TIMEOUT = 90  # 子行程啟動或來源無回應時要失敗，而不是無限等待
@@ -37,7 +39,7 @@ def test_tools_registered_with_annotations():
     assert set(tools) == EXPECTED_TOOLS
     for name, t in tools.items():
         assert t.description
-        assert t.annotations.read_only_hint is (name != "build_dashboard_snapshot")
+        assert t.annotations.read_only_hint is (name not in WRITE_TOOLS)
 
 
 def test_invalid_symbol_returns_error_envelope():
@@ -66,3 +68,18 @@ def test_backtest_omits_curve_by_default():
     assert "equity_curve" not in d
     assert r["meta"]["equity_curve_points"] == d["period"]["trading_days"]
     assert_envelope(r)
+
+
+@pytest.mark.live
+def test_social_card_two_step_flow_over_mcp():
+    """第 1 步回傳 card_id 與文案規則；第 2 步捏造數字的文案被拒、草稿文案可產圖。"""
+    env = _call(mcp, "prepare_social_card", {"symbol": "AAPL"})
+    d = assert_ok(env)
+    assert d["card_id"].startswith("AAPL_")
+    assert "closes" not in (d["spark"] or {}), "逐日序列不應塞進回傳"
+    rules = d["caption_rules"]
+    bad = _call(mcp, "render_social_card", {"card_id": d["card_id"], "caption": rules["draft"] + "外資加碼 999 億元。"})
+    assert bad["status"] == "error" and any("999" in p for p in bad["problems"])
+    good = _call(mcp, "render_social_card", {"card_id": d["card_id"]})
+    assert good["status"] == "ok", good
+    assert Path(good["png"]).exists() and "資料來源" in good["caption"]

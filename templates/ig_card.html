@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<title>{{ card.name }} {{ card.symbol }}</title>
+<style>
+  /* 圖卡為靜態圖片，只需一種配色。漲跌採台灣慣例紅漲綠跌並搭配 ▲▼；走勢線為單一序列色。
+     不引用任何外部資源（字型、CDN），離線即可渲染。 */
+  :root {
+    --page: #f4f4f2; --surface: #ffffff; --ink: #191919; --ink-2: #5c5c5c; --border: rgba(11,11,11,0.10);
+    --up: #c62828; --down: #006c10; --series: #257de0; --accent-bg: #eef5fd; --axis: #c2c2c2; --critical: #b3261e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: {{ width }}px; height: {{ height }}px; overflow: hidden; }
+  body {
+    background: var(--page); color: var(--ink);
+    font-family: "PingFang TC", "Noto Sans TC", "Noto Sans CJK TC", "Microsoft JhengHei", "Heiti TC", sans-serif;
+    padding: 56px;
+  }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 36px; height: 100%; padding: 52px 56px 44px;
+          display: flex; flex-direction: column; overflow: hidden; }
+  .card > * { flex-shrink: 0; }  /* 內容過多時不可壓縮任何區塊（由程式偵測溢出並拒絕產圖） */
+  .top { display: flex; justify-content: space-between; align-items: center; font-size: 28px; color: var(--ink-2); }
+  .chip { border: 2px solid var(--border); border-radius: 999px; padding: 4px 20px; color: var(--ink); font-weight: 600; }
+  .name { margin-top: 22px; font-size: 60px; font-weight: 800; line-height: 1.1; letter-spacing: -0.5px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .code { font-size: 38px; color: var(--ink-2); font-weight: 600; margin-left: 12px; }
+  .price-row { display: flex; align-items: baseline; gap: 20px; margin-top: 8px; flex-wrap: wrap; }
+  .price { font-size: 96px; font-weight: 800; letter-spacing: -2px; font-variant-numeric: tabular-nums; line-height: 1.05; }
+  .unit { font-size: 32px; color: var(--ink-2); }
+  .chg { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--ink-2); }
+  .section-title { font-size: 26px; color: var(--ink-2); margin-top: 22px; display: flex; justify-content: space-between; }
+  .chart { margin-top: 6px; height: 250px; }
+  .stats { font-size: 24px; color: var(--ink-2); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .chart svg .lbl { font-size: 24px; fill: var(--ink-2); }
+  .chart svg .last { font-size: 30px; font-weight: 700; fill: var(--ink); }
+  .chart svg .axis { stroke: var(--axis); stroke-width: 2; }
+  .chart-error { height: 250px; display: flex; align-items: center; justify-content: center; text-align: center;
+                 font-size: 28px; color: var(--critical); border: 2px dashed var(--border); border-radius: 20px; padding: 24px; }
+  .caption { margin-top: 20px; background: var(--accent-bg); border-radius: 24px; padding: 26px 30px; font-size: 30px; line-height: 1.55; }
+  .news { margin-top: 20px; font-size: 25px; line-height: 1.4; }
+  .news li { list-style: none; display: flex; gap: 12px; margin-top: 8px; }
+  .news .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .news .p { color: var(--ink-2); white-space: nowrap; }
+  .news .none { color: var(--ink-2); }
+  .foot { margin-top: auto; padding-top: 18px; border-top: 2px solid var(--border); font-size: 20px; color: var(--ink-2); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top">
+    <span class="chip">{{ market_label }}</span>
+    <span>{{ asof_label }}（市場時間）</span>
+  </div>
+
+  <h1 class="name">{{ card.name }}{% if card.name != card.symbol %}<span class="code">{{ card.symbol }}</span>{% endif %}</h1>
+
+  <div class="price-row">
+    <span class="price">{{ price }}</span><span class="unit">{{ unit }}</span>
+    <span class="chg {{ direction }}">{{ arrow }} {{ change }}（{{ change_pct }}）</span>
+  </div>
+
+  <div class="section-title">
+    <span>近 {{ card.spark_months }} 個月收盤價</span>
+    {% if spark_return %}<span>區間 {{ spark_return }}</span>{% endif %}
+  </div>
+  {% if spark_svg %}
+  <div class="chart">{{ spark_svg }}</div>
+  <p class="stats">區間高 {{ spark_high }}（{{ card.spark.high_date }}）｜區間低 {{ spark_low }}（{{ card.spark.low_date }}）</p>
+  {% else %}
+  <div class="chart-error">⚠ 走勢資料取得失敗：{{ card.spark_error }}</div>
+  {% endif %}
+
+  <p class="caption">{{ caption }}</p>
+
+  <ul class="news">
+    {% for n in news %}
+    <li><span class="t">・{{ n.title }}</span><span class="p">{{ n.publisher }}</span></li>
+    {% else %}
+    <li class="none">近 {{ card.news_days }} 日查無相關新聞（無明確新聞原因）</li>
+    {% endfor %}
+  </ul>
+
+  <div class="foot">
+    資料來源：報價 {{ card.quote_source.name }}{% if card.spark %}｜走勢 {{ card.spark.source_name }}{% endif %}｜新聞 {{ card.news_source.name }}<br>
+    抓取時間 {{ fetched_label }}（台北）｜{{ disclaimer }}
+  </div>
+</div>
+</body>
+</html>

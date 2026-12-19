@@ -25,8 +25,8 @@
 
 - [x] **Phase 1** — `uv` 專案初始化、`src/core/`（Schema、報價、新聞、還原股價回測）、pytest 真實連線驗證
 - [x] **Phase 2** — `src/mcp_server.py`、`.claude/agents/` 四個角色檔、`docs/` Dashboard、GitHub Actions
-- [x] **Phase 2.1** — Dashboard 彈性化：四類選股排行＋自行輸入、K 線一年＋月／季／年線、回測可選單筆／定期定額與區間（待驗收）
-- [ ] **Phase 3** — `src/social_renderer.py`（IG/Threads 圖卡）、`src/line_bot.py`（Google Sheets + Cloud Run Dockerfile）
+- [x] **Phase 2.1** — Dashboard 彈性化：四類選股排行＋自行輸入、K 線一年＋月／季／年線、回測可選單筆／定期定額與區間
+- [x] **Phase 3** — `src/social_renderer.py`（IG/Threads 圖卡）、`src/line_bot.py`（Google Sheets + Cloud Run Dockerfile）（待驗收）
 
 詳細變更請見 `git log`。
 
@@ -42,6 +42,8 @@ uv run pytest                          # 全部測試（含真實連線與瀏覽
 uv run pytest -m "not live"            # 只跑離線測試（CI 使用）
 uv run python -m src.build_dashboard   # 重新產生 docs/data.json 與 docs/data/series/（約 1 分鐘）
 uv run python -m http.server -d docs 8000   # 本機預覽 Dashboard：http://localhost:8000
+uv run python -m src.social_renderer 2330   # 產生 IG/Threads 圖卡到 output/social/
+uv run uvicorn src.line_bot:app --port 8080 # 本機啟動 LINE Bot（需 .env，見 .env.example）
 ```
 
 瀏覽器渲染測試需要 Playwright 的瀏覽器：執行 `uv run playwright install chromium`，或加上 `PW_CHANNEL=chrome` 改用系統已安裝的 Google Chrome。
@@ -78,10 +80,17 @@ ST_analysis/
 │   ├── index.html          # 純靜態：Tailwind CDN + Plotly CDN；回測在瀏覽器端計算
 │   ├── data.json           # 由 build_dashboard 產生（不進版控），禁止手動編輯
 │   └── data/series/        # 每檔標的的 K 線、還原股價、新聞（同上）
+├── templates/
+│   └── ig_card.html        # IG/Threads 圖卡模板（1080×1350，不依賴外部資源）
+├── Dockerfile              # LINE Bot → Google Cloud Run
+├── .env.example            # LINE Bot 環境變數範例
 ├── src/
 │   ├── mcp_server.py       # MCP Server（stdio）
 │   ├── build_dashboard.py  # 產生 Dashboard 資料的 CLI
-│   └── core/               # 共用核心：所有資料抓取、回測（Phase 3 起含 Google Sheets）
+│   ├── social_renderer.py  # IG/Threads 圖卡＋文案防幻覺檢查
+│   ├── line_bot.py         # LINE Bot（FastAPI）：webhook、每日快報推播
+│   ├── line_commands.py    # LINE 指令解析與回覆文字
+│   └── core/               # 共用核心：所有資料抓取、回測、Google Sheets 讀寫
 │       ├── schema.py       # 防幻覺 Envelope：ok() / fail() / aggregate()
 │       ├── http.py         # 共用 HTTP（逾時、UA、有限重試）
 │       ├── symbols.py      # 台美股代號解析
@@ -91,7 +100,9 @@ ST_analysis/
 │       ├── backtest.py     # 投資組合回測（單筆／定期定額）
 │       ├── screener.py     # 選股排行（台股官方 OpenAPI、美股 Yahoo 篩選器）
 │       ├── series.py       # Dashboard 用 K 線＋均線＋長期還原股價
-│       └── dashboard.py    # Dashboard 快照彙整
+│       ├── dashboard.py    # Dashboard 快照彙整
+│       ├── sheets.py       # Google Sheets 讀寫（gspread）
+│       └── ledger.py       # 收支、交易、持倉（移動平均成本法）、訂閱名單
 └── tests/                  # pytest；標記 live 的測試會真實連線
 ```
 
@@ -110,13 +121,15 @@ ST_analysis/
 | `get_stock_news` / `search_news` | 新聞，已濾除論壇貼文與資料頁 | ✅ |
 | `run_backtest` | 回測（單筆＋再平衡，或每月定期定額）；預設省略逐日淨值曲線以節省篇幅 | ✅ |
 | `build_dashboard_snapshot` | 重新抓取並寫入 `docs/data.json` 與 `docs/data/series/` | ✍️ 寫檔 |
+| `prepare_social_card` | 圖卡第 1 步：抓報價、近 3 個月走勢、近 3 日新聞，回傳 `card_id` 與文案規則 | ✅ |
+| `render_social_card` | 圖卡第 2 步：檢查文案後產生 PNG 與附來源的文案 | ✍️ 寫檔 |
 
 | 子代理 | 職責 | 可用工具 |
 |---|---|---|
 | `data-quant` | 報價、排行、K 線、回測；每個數字附來源，回測必附實際區間、基準與投入方式 | quote / overview / screen / history / backtest |
 | `news-analyst` | 把漲跌對應到實際新聞；找不到就寫「無明確新聞原因」 | news / quote |
 | `dashboard-deployer` | 產生與檢查 Dashboard 資料、排查 Actions；禁止手改數字 | build_dashboard_snapshot、Read、Bash |
-| `social-editor` | 約 100 字社群短評；數字照抄、原因必附新聞出處、附免責聲明 | quote / news |
+| `social-editor` | 產生圖卡與約 100 字短評；數字照抄、原因必附新聞出處；來源與免責聲明由程式附加 | social card / quote / news |
 
 ---
 
@@ -149,6 +162,61 @@ ST_analysis/
 
 1. Settings → Pages → Build and deployment → Source 選「**GitHub Actions**」。
 2. 到 Actions 頁面手動執行一次「Update Dashboard」，完成後 deploy job 會顯示網址。
+
+---
+
+## IG / Threads 圖卡
+
+```bash
+uv run python -m src.social_renderer 2330                       # 只陳述事實的草稿文案
+uv run python -m src.social_renderer NVDA --caption "（約 100 字文案）"
+```
+
+輸出到 `output/social/<card_id>/`：`card.png`（1080×1350）、`caption.txt`（文案＋資料來源＋hashtag＋免責聲明）、`sources.txt`（完整網址，供查核與 Threads 使用）、`card.json`（本次抓到的資料）。
+
+- **圖卡內容**：名稱與代號、收盤價與漲跌（紅漲綠跌＋▲▼）、近 3 個月收盤價走勢（標出區間高低點）、文案、2 則新聞標題、資料來源與抓取時間。
+- **兩段式流程**：先 `prepare_card` 抓資料並存檔，再用同一份資料 `render_card`，文案與圖卡的數字不會因為兩次抓取而不一致。
+- **防幻覺閘門**（`verify_caption`），未通過就不產圖：
+  - 文案中每個數字都必須是本次資料數值的四捨五入，或新聞標題中出現的數字。例如價格寫錯、虛構「外資買超 300 億」都會被擋下。
+  - 查無新聞時，文案必須寫「無明確新聞原因」。
+  - 禁止「建議買進」「目標價」「穩賺」等用語；正文 70～150 字。
+- **漲跌原因分析**由 `social-editor` 子代理撰寫（`prepare_social_card` → 撰稿 → `render_social_card`），程式只產生不推論原因的草稿。
+- 走勢或新聞取得失敗時照常產圖，該區塊顯示失敗原因（例如櫃買指數在 Yahoo 沒有歷史資料）；報價失敗則不產圖。
+- 模板不引用任何外部字型或 CDN，離線即可渲染。字型依序使用 PingFang TC／Noto Sans TC／微軟正黑體，在 Linux 上產圖需先安裝 Noto CJK 字型。
+
+---
+
+## LINE Bot
+
+| 指令 | 範例 | 說明 |
+|---|---|---|
+| `/回測` | `/回測 0050`<br>`/回測 2330:60 2454:40 3年`<br>`/回測 0050 定額 10000 6日 5年`<br>`/回測 AAPL MSFT 2020~2024 基準 QQQ 再平衡 季` | 預設單筆 100 萬、近 5 年；權重須全部填寫（合計 100%）或全部省略（等權重）。無法辨識的參數直接回錯誤，不猜測 |
+| `/記帳` | `/記帳 支出 午餐 120`<br>`/記帳 收入 薪水 5萬`<br>`/記帳 買 2330 2張 600`<br>`/記帳 賣 2330 500 650` | 收支與交易寫入 Google Sheets；賣出超過持有股數會拒絕 |
+| | `/記帳 持倉`<br>`/記帳 本月`／`/記帳 月報 2026-11`<br>`/記帳 刪除` | 持倉以移動平均成本法計算，用即時報價估值（報價失敗者不估值）；月報為收支合計與支出分類；刪除最近一筆 |
+| `/報價` | `/報價 2330` | 最新報價與來源 |
+| `/訂閱`、`/取消訂閱` | | 加入／移出每日快報名單（在群組中輸入則推播到該群組） |
+| `/說明` | | 指令說明 |
+
+- 非 `/` 開頭的訊息不回覆，避免在群組中洗版。記帳依發話者的 LINE userId 分開計算。
+- **每日快報**（`POST /cron/daily-report`）：大盤 6 個指數＋台股／美股漲跌幅前 3，附每個資料端點。所有來源都失敗時不推播並回 502，讓 Cloud Scheduler 記錄失敗；`?dry_run=true` 只回傳文字。
+- **Google Sheets**：工作表「收支」「交易」「訂閱」不存在時會自動建立。標題列和預期不符時回報錯誤，不覆寫資料。寫入使用 RAW 模式，使用者輸入的文字不會被當成公式執行。
+- **安全性**：webhook 驗證 `X-Line-Signature`（HMAC-SHA256）；快報端點必須帶 `X-Cron-Token`，未設定 `CRON_TOKEN` 時拒絕執行；容器以非 root 使用者執行。
+
+**部署到 Google Cloud Run**（需要你操作，我沒有 GCP 與 LINE 帳號權限）：
+
+1. LINE Developers Console 建立 Messaging API channel，取得 Channel secret 與 Channel access token。
+2. 建立 Google 試算表，記下網址中的 ID；建立服務帳戶，並把試算表共用給它的 email（編輯者）。
+3. 把 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`、`CRON_TOKEN` 存進 Secret Manager，然後部署：
+   ```bash
+   gcloud run deploy st-analysis-line-bot --source . --region asia-east1 \
+     --service-account <服務帳戶 email> --allow-unauthenticated \
+     --set-env-vars SHEET_ID=<試算表 ID> \
+     --set-secrets LINE_CHANNEL_SECRET=line-secret:latest,LINE_CHANNEL_ACCESS_TOKEN=line-token:latest,CRON_TOKEN=cron-token:latest
+   ```
+   `--allow-unauthenticated` 是因為 LINE 平台必須能呼叫 webhook；身分驗證由 LINE 簽章與 `X-Cron-Token` 負責。
+4. LINE Console 的 Webhook URL 填 `https://<Cloud Run 網址>/callback`，開啟 Use webhook。
+5. Cloud Scheduler 建立 HTTP 工作：`POST https://<Cloud Run 網址>/cron/daily-report`，標頭 `X-Cron-Token: <同一個值>`，排程例如 `0 8 * * 1-5`（時區 Asia/Taipei）。
+6. 映像檔只安裝主要依賴（`uv sync --no-default-groups`），不含 Playwright 與 pytest。
 
 ---
 
@@ -202,7 +270,8 @@ ST_analysis/
 | TWSE／TPEx OpenAPI | 台股選股排行（每日收盤行情、已發行股數） | 官方公開資料，盤後更新；上市與上櫃的資料日期不同時會寫入 warnings。 |
 | TWSE MIS `getStockInfo.jsp` | 台股、加權／櫃買指數即時報價 | 證交所網站前端使用的 JSON 端點，**非正式公開 API**，格式可能變動。盤中快照偶爾沒有成交價（`z='-'`），這時直接回 error，不以委買賣價替代。 |
 | Yahoo Finance（yfinance） | 美股報價、美股排行、全部歷史日 K、美股新聞 | 非官方套件，可能遭限流。觀察到 Yahoo 偶有最新一筆為 NaN（例如 `^TWII` 2026-12-18），這類資料列會丟棄並記錄於 `meta.dropped_nan_rows`。**Yahoo 沒有櫃買指數歷史資料**，`get_history("TPEX")` 會回 error。 |
-| Google News RSS | 台股個股新聞、關鍵字新聞 | RSS 附帶的條款限定「個人、非商業的 feed reader 用途」。**Phase 3 若要把新聞內容用於公開發佈的 IG/Threads 圖卡，需先評估授權**，或改用其他新聞來源。連結為 Google 轉址 URL。結果中的論壇貼文（如 CMoney「股市爆料同學會」）與個股／ETF 資料頁會被濾除，筆數記於 `meta.filtered_non_news`。 |
+| Google News RSS | 台股個股新聞、關鍵字新聞 | RSS 附帶的條款限定「個人、非商業的 feed reader 用途」。**圖卡與文案只引用新聞的媒體名稱與標題、不轉載內文，但公開發佈前仍需自行評估授權**，或改用其他新聞來源。連結為 Google 轉址 URL。結果中的論壇貼文（如 CMoney「股市爆料同學會」）與個股／ETF 資料頁會被濾除，筆數記於 `meta.filtered_non_news`。 |
+| LINE Messaging API | 回覆與推播 | 推播（push）訊息會計入官方帳號方案的每月則數，訂閱者多時請留意方案額度；回覆（reply）不計入。 |
 | GitHub Actions 執行環境 | 每日更新 | 執行環境位於海外，**TWSE MIS 是否接受海外 IP 連線尚未實測**。若被擋，台股報價卡片會顯示「資料取得失敗」，其餘照常更新。 |
 
 ---
@@ -250,3 +319,19 @@ ST_analysis/
   - 定期定額：以「逐筆買入股數」獨立模擬比對；XIRR 代回後 NPV ≈ 0；單筆投入時 XIRR 等於 CAGR。
   - 瀏覽器端回測與 Python 引擎逐日比對，涵蓋單筆（不再平衡／每季再平衡）與定期定額（6 日／28 日），淨值相對誤差 < 1e-10、指標誤差 < 1e-6。
   - 渲染：排行分頁、搜尋資料集外代號的提示、K 線三條均線、表單驗證、混幣別拒絕執行。測試還抓到一個 bug：設定檔未啟用台股個股時，排行區會空白。已修正為預設顯示第一個啟用的類別。
+
+### Phase 3（2026-12-19）
+
+- **IG / Threads 圖卡**：`src/social_renderer.py` ＋ `templates/ig_card.html`，以 Playwright 渲染 1080×1350 PNG。
+  - 文案防幻覺閘門 `verify_caption`：每個數字都要能對應到本次資料或新聞標題，查無新聞時必須寫「無明確新聞原因」，並禁止投資建議用語。實測捏造的價格、「外資買超 300 億」、「目標價」都會被擋下。
+  - 來源清單由程式依實際資料附加，完整網址另存 `sources.txt`。
+  - 第一版渲染時發現：內容過高時瀏覽器會把標題壓扁到看不見、頁尾被裁掉，但整頁高度仍是 1350，所以原本的溢出檢查沒抓到。已改為禁止區塊被壓縮，並改量卡片本身的溢出；溢出時拒絕產圖。
+  - MCP 新增 `prepare_social_card`、`render_social_card`；`social-editor` 改為兩段式流程。
+- **LINE Bot**：`src/line_bot.py`（FastAPI）＋ `src/line_commands.py`。支援 `/回測`、`/記帳`、`/報價`、`/訂閱` 與每日快報推播。
+- **Google Sheets**：`src/core/sheets.py`（gspread，Application Default Credentials）與 `src/core/ledger.py`（收支、交易、移動平均成本法持倉、訂閱名單），皆回傳統一 envelope。
+- **Cloud Run**：`Dockerfile` 只安裝主要依賴。Playwright 移到 `social` 依賴群組，pytest 留在 `dev`，兩者本機預設都會安裝。本機沒有 Docker，改以「只裝映像檔依賴」的乾淨虛擬環境啟動 uvicorn，確認 `/healthz`、快報 dry run、錯誤 token（401）、未設定 secret（503）行為正確。
+- 測試共 149 項（新增 37 項；其中 1 項需真實 Google Sheets 憑證，未設定時略過）：
+  - 記帳：移動平均成本與已實現損益和手算結果一致；超賣拒絕；刪除最近一筆不會造成超賣；持倉以真實報價估值，報價失敗的持股不計入合計。
+  - LINE：指令解析（含 8 種含糊輸入一律報錯）、簽章驗證、群組訊息不回覆、快報 token；回測指令的回覆數字與直接呼叫回測引擎的結果一致；推播給所有訂閱者。
+  - 圖卡：PNG 尺寸、來源網址完整、模板不依賴外部資源、捏造數字被拒、四捨五入的真實數字可通過、櫃買指數無歷史資料時照常產圖並標示失敗、`card_id` 不能跳出輸出目錄。
+  - 測試中的帳本使用記憶體版 Store（只存測試輸入的記帳紀錄，不含行情資料）；LINE 送出以紀錄用 client 取代，不會真的發訊息。
