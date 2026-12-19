@@ -27,6 +27,7 @@
 - [x] **Phase 2** — `src/mcp_server.py`、`.claude/agents/` 四個角色檔、`docs/` Dashboard、GitHub Actions
 - [x] **Phase 2.1** — Dashboard 彈性化：四類選股排行＋自行輸入、K 線一年＋月／季／年線、回測可選單筆／定期定額與區間
 - [x] **Phase 3** — `src/social_renderer.py`（IG/Threads 圖卡）、`src/line_bot.py`（Google Sheets + Cloud Run Dockerfile）（2026-12-19 驗收通過）
+- [ ] **Phase 4** — 上線部署：GitHub Pages 儀表板、LINE Bot 部署到 Cloud Run、真實 Google Sheets、Cloud Scheduler 每日快報（進行中）
 
 詳細變更請見 `git log`。
 
@@ -203,7 +204,18 @@ uv run python -m src.social_renderer NVDA --caption "（約 100 字文案）"
 - **Google Sheets**：工作表「收支」「交易」「訂閱」不存在時會自動建立。標題列和預期不符時回報錯誤，不覆寫資料。寫入使用 RAW 模式，使用者輸入的文字不會被當成公式執行。
 - **安全性**：webhook 驗證 `X-Line-Signature`（HMAC-SHA256）；快報端點必須帶 `X-Cron-Token`，未設定 `CRON_TOKEN` 時拒絕執行；容器以非 root 使用者執行。
 
-**部署到 Google Cloud Run**（需要你操作，我沒有 GCP 與 LINE 帳號權限）：
+**部署到 Google Cloud Run**：執行部署精靈，它會逐步開啟網頁、說明要點哪裡、把金鑰存進 Secret Manager，並完成部署、Webhook 與排程設定：
+
+```bash
+./scripts/deploy_line_bot.sh
+```
+
+精靈共 9 步：安裝並登入 gcloud → 建立 GCP 專案並綁定帳單 → 啟用 API、建立服務帳號 → 建立 LINE 官方帳號並啟用 Messaging API → LINE 金鑰與 CRON_TOKEN 存入 Secret Manager → 建立試算表並共用給服務帳號 → `gcloud run deploy --source`（本機不需要 Docker）→ 設定 LINE Webhook 並加好友測試 → 建立 Cloud Scheduler 排程。
+
+- 機密只存在 Secret Manager，不寫入本機檔案；CRON_TOKEN 隨機產生、不顯示。
+- 非機密設定（專案 ID、區域、試算表 ID、服務網址、排程）存在 `.env.deploy`（不進版控）。重新執行時會沿用這些設定，因此日後更新程式碼也是重跑精靈、在第 7 步確認部署。
+
+以下是精靈執行的手動步驟，供參考：
 
 1. LINE Developers Console 建立 Messaging API channel，取得 Channel secret 與 Channel access token。
 2. 建立 Google 試算表，記下網址中的 ID；建立服務帳戶，並把試算表共用給它的 email（編輯者）。
