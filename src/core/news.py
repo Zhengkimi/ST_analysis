@@ -5,6 +5,8 @@
     * 台股 → Google News RSS，查詢字串為「公司名稱 代號」（名稱取自 TWSE MIS；取不到則只用代號，並記於 meta.query）
     * 美股 → Yahoo Finance 個股新聞（yfinance），含摘要與原文 canonical URL
 
+非新聞內容（論壇貼文、個股／ETF 資料頁）會被濾除，筆數記於 meta.filtered_non_news。
+
 注意：Google News RSS 的使用條款限定「個人、非商業的 feed reader 用途」，
 若要做商業或公開再散布，需另行評估授權（詳見 README）。
 """
@@ -32,6 +34,39 @@ _LOCALES = {
     "TW": {"hl": "zh-TW", "gl": "TW", "ceid": "TW:zh-Hant"},
     "US": {"hl": "en-US", "gl": "US", "ceid": "US:en"},
 }
+
+
+# 非新聞內容過濾：社群論壇貼文、個股／ETF 資料頁不是報導，不可作為漲跌原因的依據。
+# 規則依 2026-12-19 實測 Google News RSS 結果歸納；比對不分大小寫。
+NON_NEWS_TITLE_MARKERS: dict[str, str] = {
+    "股市爆料同學會": "論壇貼文",
+    "爆料同學會": "論壇貼文",
+    "批踢踢": "論壇貼文",
+    "ptt": "論壇貼文",
+    "dcard": "論壇貼文",
+    "mobile01": "論壇貼文",
+    "討論區": "論壇貼文",
+    "個股概覽": "資料頁",
+    "持股明細總覽": "資料頁",
+}
+NON_NEWS_DOMAINS: dict[str, str] = {
+    "ptt.cc": "論壇貼文",
+    "dcard.tw": "論壇貼文",
+    "mobile01.com": "論壇貼文",
+}
+
+
+def classify_non_news(title: str, publisher_url: str | None = None) -> str | None:
+    """若為非新聞內容回傳類別（論壇貼文／資料頁），否則回傳 None。"""
+    low = title.lower()
+    for marker, kind in NON_NEWS_TITLE_MARKERS.items():
+        if marker.lower() in low:
+            return kind
+    host = (publisher_url or "").lower()
+    for domain, kind in NON_NEWS_DOMAINS.items():
+        if domain in host:
+            return kind
+    return None
 
 
 def _cutoff(days: int) -> datetime:
@@ -75,6 +110,7 @@ def search_news(
     cutoff = _cutoff(days)
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
+    filtered: dict[str, int] = {}
     for node in root.iter("item"):
         title = (node.findtext("title") or "").strip()
         link = (node.findtext("link") or "").strip()
@@ -89,6 +125,11 @@ def search_news(
             continue
         if published < cutoff:
             continue
+        publisher_url = src.get("url") if src is not None else None
+        kind = classify_non_news(title, publisher_url)
+        if kind:
+            filtered[kind] = filtered.get(kind, 0) + 1
+            continue
         if publisher and title.endswith(f" - {publisher}"):
             title = title[: -len(f" - {publisher}")].strip()
         if title in seen:
@@ -98,7 +139,7 @@ def search_news(
             "title": title,
             "summary": None,  # Google News RSS 不提供內文摘要
             "publisher": publisher,
-            "publisher_url": src.get("url") if src is not None else None,
+            "publisher_url": publisher_url,
             "url": link,
             "published_at": published.isoformat(),
         })
@@ -106,11 +147,16 @@ def search_news(
             break
 
     if not items:
-        return fail(f"Google News 近 {days} 天查無「{query}」相關新聞", GOOGLE_NEWS_NAME, url, query=query)
+        return fail(
+            f"Google News 近 {days} 天查無「{query}」相關新聞（已濾除非新聞內容：{filtered or '無'}）",
+            GOOGLE_NEWS_NAME, url, query=query, filtered_non_news=filtered,
+        )
     return ok(
         {"query": query, "market": market, "items": items},
         GOOGLE_NEWS_NAME, url, fetched_at,
         url_note="url 為 Google News 轉址連結，點擊後導向原始報導",
+        filtered_non_news=filtered,
+        filter_note="已濾除論壇貼文與個股／ETF 資料頁（規則見 news.NON_NEWS_TITLE_MARKERS）",
     )
 
 

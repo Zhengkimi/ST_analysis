@@ -42,6 +42,16 @@ def test_search_news_market_level():
     _check_items(d["items"], 3)
 
 
+def test_forum_posts_are_filtered_from_real_results():
+    """「台股 加權指數」的原始結果以論壇貼文為主，過濾後不得殘留任何非新聞內容。"""
+    r = search_news("台股 加權指數", market="TW", limit=20, days=7)
+    d = assert_ok(r)
+    for it in d["items"]:
+        assert news_mod.classify_non_news(it["title"], it["publisher_url"]) is None
+        assert "爆料同學會" not in it["title"]
+    assert isinstance(r["meta"]["filtered_non_news"], dict)
+
+
 def test_invalid_params_are_errors():
     assert_error(search_news("", market="TW"))
     assert_error(search_news("台股", market="JP"))
