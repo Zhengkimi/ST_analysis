@@ -1,5 +1,59 @@
 # ST_analysis — 台美股分析 MCP & Multi-Agent 系統
 
+## 系統流程
+
+```mermaid
+flowchart TB
+    subgraph SRC["① 外部資料源"]
+        direction LR
+        TWSE["證交所／櫃買中心 OpenAPI<br/>台股排行・每日重大訊息"]
+        MIS["證交所 MIS<br/>台股報價・指數"]
+        YF["Yahoo Finance<br/>美股報價・還原股價・新聞"]
+    end
+
+    subgraph CORE["② src/core 共用核心"]
+        FETCH["報價・歷史 K 線<br/>新聞・選股排行"]
+        BT["回測（Adjusted Close）<br/>單筆／定期定額"]
+        LEDGER["記帳・持倉<br/>訂閱名單"]
+        ENV["<b>統一 envelope</b><br/>附來源網址與抓取時間<br/>抓不到就回 status: error"]
+        FETCH --> BT
+        FETCH --> ENV
+        BT --> ENV
+        LEDGER --> ENV
+    end
+
+    SHEETS[("Google Sheets")]
+
+    TWSE --> FETCH
+    MIS --> FETCH
+    YF --> FETCH
+    LEDGER <--> SHEETS
+
+    subgraph OUT["③ 輸出"]
+        DASH["<b>GitHub Pages Dashboard</b><br/>排行・K 線＋均線<br/>瀏覽器端回測<br/><i>GitHub Actions 平日更新</i>"]
+        LINE["<b>LINE Bot</b><br/>FastAPI・Cloud Run<br/>/回測 /記帳 /報價 /訂閱<br/><i>Cloud Scheduler 推播快報</i>"]
+        MCP["<b>MCP Server</b><br/>Claude Code 子代理<br/>data-quant<br/>news-analyst<br/>dashboard-deployer<br/>social-editor"]
+    end
+
+    ENV --> DASH
+    ENV --> LINE
+    ENV --> MCP
+
+    subgraph SOCIAL["④ 社群圖卡（social-editor）"]
+        DRAFT["依真實數據與新聞撰稿<br/>事實 → 新聞出處<br/>→ 觀察重點"]
+        CHECK{{"文案檢查<br/>數字可溯源・寫明出處<br/>無操作建議・80～160 字"}}
+        IG["<b>IG／Threads 圖卡</b><br/>1080×1350 PNG<br/>文案＋來源連結"]
+        REDO["拒絕產圖<br/>列出問題，退回改寫"]
+        DRAFT --> CHECK
+        CHECK -->|通過| IG
+        CHECK -->|不通過| REDO
+    end
+
+    MCP --> DRAFT
+```
+
+---
+
 一套共用核心邏輯（`src/core/`）的台股／美股分析系統，對外提供三種輸出：
 
 1. **GitHub Pages Dashboard**：純靜態 HTML + Tailwind + Plotly，每日由 GitHub Actions 產生資料並部署。提供四類選股排行、近一年 K 線＋月／季／年線、可自訂的單筆／定期定額回測。
